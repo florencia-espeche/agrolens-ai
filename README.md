@@ -92,3 +92,14 @@ agrolens-ai/
 | `GET` | `/api/alertas?estado={estado}` | Listado de alertas generadas por IA (filtro: `PENDIENTE`, `EN_REVISION`, `RESUELTA`) |
 | `PATCH` | `/api/alertas/{alerta_id}` | Actualización del estado de gestión de una alerta agronómica |
 
+---
+
+## 🔐 Acceso y configuración
+
+La API requiere inicio de sesión. Hay dos perfiles: **Asesor**, con acceso a toda la cartera, y **Cliente**, limitado a su establecimiento.
+
+Las variables necesarias están en [`.env.example`](.env.example). El primer usuario Asesor se crea con `ADMIN_DEFAULT_EMAIL` y `ADMIN_DEFAULT_PASSWORD`.
+
+`GET /health` comprueba la API y la base de datos.
+
+La publicación en Azure App Service y el monitoreo con Application Insights se explican en [`docs/GUIA_AZURE.md`](docs/GUIA_AZURE.md).

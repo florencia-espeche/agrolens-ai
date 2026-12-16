@@ -1,24 +1,33 @@
+# La telemetría se configura antes de importar FastAPI para que mida las solicitudes.
+try:
+    from backend.telemetria import configurar_telemetria
+except ImportError:
+    from telemetria import configurar_telemetria
+
+configurar_telemetria()
+
 import os
 import json
+import logging
 from datetime import date
 from typing import List, Dict, Any, Optional
 import psycopg2
-from psycopg2.extras import RealDictCursor
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from dotenv import load_dotenv
 import requests
 from google import genai
 
 try:
     from backend import agro_services
     from backend import auth
+    from backend.db import get_db_connection
 except ImportError:
     import agro_services
     import auth
+    from db import get_db_connection
 
-load_dotenv()
+logger = logging.getLogger("agrolens.api")
 
 app = FastAPI(
     title="AgroLens AI API",
@@ -38,12 +47,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-def get_db_connection():
-    conn = psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
-    agro_services.ensure_schema(conn)
-    return conn
-
 
 class EstadoAlertaUpdate(BaseModel):
     estado: str  # 'PENDIENTE', 'EN_REVISION', 'RESUELTA'
@@ -143,12 +146,27 @@ def health_check():
     return {"status": "ok", "service": "AgroLens AI API"}
 
 
+@app.get("/health")
+def estado_servicio():
+    """Comprueba la API y la base de datos. Responde 503 si la base no está disponible."""
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT 1 AS ok;")
+        cur.fetchone()
+        return {"status": "ok", "database": "ok"}
+    finally:
+        cur.close()
+        conn.close()
+
+
 @app.post("/api/auth/login")
 def login(req: LoginRequest):
     """Autentica un usuario por email/contraseña y devuelve un token JWT."""
     email = req.email.strip().lower()
     if not email or not req.password:
         raise HTTPException(status_code=400, detail="Email y contraseña obligatorios.")
+    auth.verificar_limite_intentos(email)
 
     conn = get_db_connection()
     cur = conn.cursor()
@@ -165,11 +183,13 @@ def login(req: LoginRequest):
             (email,),
         )
         user = cur.fetchone()
-        if not user or not auth.verify_password(req.password, user["password_hash"]):
+        if not auth.credenciales_validas(req.password, user["password_hash"] if user else None):
+            auth.registrar_intento_fallido(email)
             raise HTTPException(status_code=401, detail="Credenciales inválidas.")
         if not user["activo"]:
             raise HTTPException(status_code=403, detail="Usuario deshabilitado. Contacte al asesor.")
 
+        auth.limpiar_intentos(email)
         token = auth.create_access_token(user)
         return {
             "access_token": token,
@@ -283,11 +303,13 @@ def crear_usuario(
     except HTTPException:
         conn.rollback()
         raise
+    except psycopg2.errors.UniqueViolation as exc:
+        conn.rollback()
+        raise HTTPException(status_code=409, detail="Ya existe un usuario con ese email.") from exc
     except Exception as exc:
         conn.rollback()
-        if "unique" in str(exc).lower():
-            raise HTTPException(status_code=409, detail="Ya existe un usuario con ese email.") from exc
-        raise HTTPException(status_code=500, detail=f"Error creando usuario: {exc}") from exc
+        logger.exception("Error creando usuario")
+        raise HTTPException(status_code=500, detail="Error creando usuario.") from exc
     finally:
         cur.close()
         conn.close()
@@ -309,9 +331,13 @@ def actualizar_usuario(
             raise HTTPException(status_code=404, detail="Usuario no encontrado.")
 
         nombre = body.nombre.strip() if body.nombre is not None else actual["nombre"]
+        if not nombre:
+            raise HTTPException(status_code=400, detail="El nombre no puede quedar vacío.")
         rol = body.rol.strip().upper() if body.rol is not None else actual["rol"]
         if rol not in auth.ROLES_VALIDOS:
             raise HTTPException(status_code=400, detail="Rol inválido.")
+        if usuario_id == asesor["id"] and rol != "ASESOR":
+            raise HTTPException(status_code=400, detail="No puedes quitarte tu propio perfil de Asesor.")
 
         activo = body.activo if body.activo is not None else actual["activo"]
         if usuario_id == asesor["id"] and not activo:
@@ -325,6 +351,10 @@ def actualizar_usuario(
                 status_code=400,
                 detail="Un usuario CLIENTE debe estar vinculado a un establecimiento.",
             )
+        else:
+            cur.execute("SELECT id FROM clientes WHERE id = %s;", (cliente_id,))
+            if not cur.fetchone():
+                raise HTTPException(status_code=404, detail="Establecimiento no encontrado.")
 
         pwd_hash = actual["password_hash"]
         if body.password is not None and body.password.strip():
@@ -344,6 +374,7 @@ def actualizar_usuario(
         )
         actualizado = cur.fetchone()
         conn.commit()
+        auth.olvidar_usuario(usuario_id)
         return actualizado
     except HTTPException:
         conn.rollback()
@@ -620,7 +651,8 @@ def crear_lote(
         raise
     except Exception as exc:
         conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Error creando lote: {exc}") from exc
+        logger.exception("Error creando lote")
+        raise HTTPException(status_code=500, detail="Error creando lote.") from exc
     finally:
         cur.close()
 
@@ -810,6 +842,13 @@ def registrar_recorrida(
     cur = conn.cursor()
     try:
         auth.verificar_acceso_lote(cur, req.lote_id, user)
+        if req.alerta_id is not None:
+            cur.execute(
+                "SELECT 1 FROM alertas_ia WHERE id = %s AND lote_id = %s;",
+                (req.alerta_id, req.lote_id),
+            )
+            if not cur.fetchone():
+                raise HTTPException(status_code=404, detail="La alerta no corresponde a este lote.")
 
         cur.execute(
             """
@@ -854,7 +893,8 @@ def registrar_recorrida(
         raise
     except Exception as exc:
         conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Error registrando recorrida: {exc}") from exc
+        logger.exception("Error registrando recorrida")
+        raise HTTPException(status_code=500, detail="Error registrando recorrida.") from exc
     finally:
         cur.close()
         conn.close()
@@ -983,7 +1023,8 @@ def guardar_configuracion_economica(
         raise
     except Exception as exc:
         conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Error guardando configuración económica: {exc}") from exc
+        logger.exception("Error guardando configuración económica")
+        raise HTTPException(status_code=500, detail="Error guardando configuración económica.") from exc
     finally:
         cur.close()
         conn.close()
@@ -1037,7 +1078,8 @@ def guardar_presupuesto_lote(
         raise
     except Exception as exc:
         conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Error guardando presupuesto del lote: {exc}") from exc
+        logger.exception("Error guardando presupuesto del lote %s", lote_id)
+        raise HTTPException(status_code=500, detail="Error guardando presupuesto del lote.") from exc
     finally:
         cur.close()
         conn.close()
@@ -1164,10 +1206,11 @@ def obtener_pronostico_lote(
     except HTTPException:
         raise
     except Exception as e:
+        logger.warning("Open-Meteo no respondió para el lote %s: %s", lote_id, e)
         raise HTTPException(
             status_code=502,
-            detail=f"No se pudo obtener el pronóstico desde Open-Meteo: {str(e)}",
-        )
+            detail="No se pudo obtener el pronóstico desde Open-Meteo.",
+        ) from e
 
 @app.get("/api/alertas")
 def obtener_alertas(
@@ -1262,7 +1305,7 @@ class SuscripcionTelegram(BaseModel):
 @app.post("/api/suscribir-telegram")
 def suscribir_telegram(
     data: SuscripcionTelegram,
-    _user: Dict[str, Any] = Depends(auth.get_current_user),
+    user: Dict[str, Any] = Depends(auth.get_current_user),
 ):
     chat_id = data.chat_id.strip()
     if not chat_id:
@@ -1270,30 +1313,27 @@ def suscribir_telegram(
 
     token = os.getenv("TELEGRAM_BOT_TOKEN")
 
-    # 1. Guardar en Supabase (crea la tabla si no existe e ignora duplicados)
+    # 1. Guardar en Supabase. Un CLIENTE queda asociado a su establecimiento y solo
+    #    recibe esas alertas; un ASESOR (NULL) recibe las de toda la cartera.
+    if user["rol"] == "CLIENTE" and user.get("cliente_id") is None:
+        raise HTTPException(status_code=403, detail="Usuario sin establecimiento asignado.")
+    cliente_id = user["cliente_id"] if user["rol"] == "CLIENTE" else None
     conn = get_db_connection()
     cur = conn.cursor()
     try:
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS suscriptores_telegram (
-                id SERIAL PRIMARY KEY,
-                chat_id TEXT UNIQUE NOT NULL,
-                activo BOOLEAN DEFAULT TRUE,
-                created_at TIMESTAMPTZ DEFAULT NOW()
-            );
-        """)
         cur.execute(
             """
-            INSERT INTO suscriptores_telegram (chat_id, activo)
-            VALUES (%s, TRUE)
-            ON CONFLICT (chat_id) DO UPDATE SET activo = TRUE;
+            INSERT INTO suscriptores_telegram (chat_id, activo, cliente_id)
+            VALUES (%s, TRUE, %s)
+            ON CONFLICT (chat_id) DO UPDATE SET activo = TRUE, cliente_id = EXCLUDED.cliente_id;
             """,
-            (chat_id,),
+            (chat_id, cliente_id),
         )
         conn.commit()
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Error guardando suscripción: {str(e)}")
+        logger.exception("Error guardando suscripción de Telegram")
+        raise HTTPException(status_code=500, detail="Error guardando suscripción.") from e
     finally:
         cur.close()
         conn.close()
@@ -1317,7 +1357,9 @@ def suscribir_telegram(
             if not telegram_enviado:
                 detalle_telegram = res.text
         except Exception as e:
-            detalle_telegram = str(e)
+            # El texto del error incluye la URL con el token del bot: no se devuelve ni se registra.
+            logger.warning("No se pudo contactar a Telegram (%s).", type(e).__name__)
+            detalle_telegram = "No se pudo contactar a Telegram."
 
     return {
         "status": "ok",
@@ -1375,7 +1417,7 @@ Pregunta del usuario:
             )
             return {"respuesta": response.text}
         except Exception as e:
-            print(f"Fallo con {modelo}: {e}")
+            logger.warning("Falló el modelo %s en el chat del lote: %s", modelo, e)
             continue
 
     raise HTTPException(

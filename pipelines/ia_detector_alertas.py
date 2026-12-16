@@ -1,3 +1,4 @@
+import html
 import os
 import json
 import psycopg2
@@ -140,7 +141,7 @@ def run_ia_pipeline():
     cur = conn.cursor()
 
     cur.execute("""
-        SELECT l.id, l.nombre_lote, l.cultivo_actual, l.campana, l.hectareas, c.zona_productiva
+        SELECT l.id, l.nombre_lote, l.cultivo_actual, l.campana, l.hectareas, c.zona_productiva, l.cliente_id
         FROM lotes l
         JOIN clientes c ON l.cliente_id = c.id;
     """)
@@ -149,7 +150,8 @@ def run_ia_pipeline():
     for row in lotes:
         lote_info = {
             "id": row[0], "nombre_lote": row[1], "cultivo_actual": row[2],
-            "campana": row[3], "hectareas": float(row[4] or 0), "zona_productiva": row[5]
+            "campana": row[3], "hectareas": float(row[4] or 0), "zona_productiva": row[5],
+            "cliente_id": row[6]
         }
 
         df_sat, df_clima = obtener_datos_lote(conn, lote_info["id"])
@@ -189,13 +191,13 @@ def run_ia_pipeline():
         print(f"[ALERTA {anomalia['nivel_severidad']}] Lote {lote_info['nombre_lote']}: {diagnostico}")
 
         # Notificar a los suscriptores de Telegram
-        notificar_telegram(lote_info["nombre_lote"], diagnostico, anomalia["nivel_severidad"], conn)
+        notificar_telegram(lote_info["nombre_lote"], diagnostico, anomalia["nivel_severidad"], conn, lote_info["cliente_id"])
 
     cur.close()
     conn.close()
 
-def notificar_telegram(nombre_lote: str, diagnostico: str, severidad: str, conn):
-    """Envía la alerta detectada a todos los suscriptores activos en Telegram."""
+def notificar_telegram(nombre_lote: str, diagnostico: str, severidad: str, conn, cliente_id: int):
+    """Envía la alerta a los asesores y a los suscriptores del establecimiento dueño del lote."""
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     if not token:
         print("[Telegram] TELEGRAM_BOT_TOKEN no configurado, omitiendo notificación.")
@@ -211,11 +213,19 @@ def notificar_telegram(nombre_lote: str, diagnostico: str, severidad: str, conn)
                 created_at TIMESTAMPTZ DEFAULT NOW()
             );
         """)
+        cur.execute("""
+            ALTER TABLE suscriptores_telegram
+                ADD COLUMN IF NOT EXISTS cliente_id INTEGER REFERENCES clientes(id) ON DELETE CASCADE;
+        """)
         conn.commit()
-        cur.execute("SELECT chat_id FROM suscriptores_telegram WHERE activo = TRUE;")
+        cur.execute("""
+            SELECT chat_id FROM suscriptores_telegram
+            WHERE activo = TRUE AND (cliente_id IS NULL OR cliente_id = %s);
+        """, (cliente_id,))
         suscriptores = [row[0] for row in cur.fetchall()]
         cur.close()
     except Exception as e:
+        conn.rollback()
         print(f"[Telegram] Error consultando suscriptores: {e}")
         return
 
@@ -225,7 +235,7 @@ def notificar_telegram(nombre_lote: str, diagnostico: str, severidad: str, conn)
 
     # Formatear el diagnóstico para Telegram con HTML seguro (evita errores con guiones bajos)
     diag_formateado = (
-        diagnostico
+        html.escape(diagnostico, quote=False)
         .replace("QUE_PASO:", "🔍 <b>Qué pasó:</b>")
         .replace("CAUSA_PROBABLE:", "⚠️ <b>Causa probable:</b>")
         .replace("ACCION_SUGERIDA:", "🌱 <b>Acción sugerida:</b>")
@@ -234,7 +244,7 @@ def notificar_telegram(nombre_lote: str, diagnostico: str, severidad: str, conn)
     icono = "🚨" if severidad == "CRITICA" else "⚠️"
     mensaje = (
         f"{icono} <b>Alerta {severidad} — AgroLens AI</b>\n"
-        f"📍 <b>Lote:</b> {nombre_lote}\n\n"
+        f"📍 <b>Lote:</b> {html.escape(nombre_lote, quote=False)}\n\n"
         f"{diag_formateado}"
     )
 
@@ -251,7 +261,7 @@ def notificar_telegram(nombre_lote: str, diagnostico: str, severidad: str, conn)
             else:
                 print(f"[Telegram] Fallo enviando a {chat_id}: {res.status_code} - {res.text}")
         except Exception as e:
-            print(f"[Telegram] Error de red enviando a {chat_id}: {e}")
+            print(f"[Telegram] Error de red enviando a {chat_id}: {type(e).__name__}")
 
 if __name__ == "__main__":
     run_ia_pipeline()

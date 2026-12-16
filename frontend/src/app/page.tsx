@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import dynamic from "next/dynamic";
 import type { FeatureCollection } from "geojson";
 import {
@@ -504,6 +504,17 @@ export default function Home() {
     }
   };
 
+  // Borra los datos en pantalla para que no los vea el próximo usuario que ingrese
+  const limpiarDatosSesion = useCallback(() => {
+    setSesion(null);
+    setGeojson(null);
+    setAlertas([]);
+    setClientesLista([]);
+    setRecorridas([]);
+    setLoteSeleccionado(null);
+    setMostrarUsuarios(false);
+  }, []);
+
   useEffect(() => {
     let activo = true;
     Promise.resolve().then(() => {
@@ -511,16 +522,12 @@ export default function Home() {
       setSesion(leerSesionGuardada());
       setSesionVerificada(true);
     });
-    const unsub = onSesionExpirada(() => {
-      setSesion(null);
-      setGeojson(null);
-      setAlertas([]);
-    });
+    const unsub = onSesionExpirada(limpiarDatosSesion);
     return () => {
       activo = false;
       unsub();
     };
-  }, []);
+  }, [limpiarDatosSesion]);
 
   useEffect(() => {
     if (!sesion) return;
@@ -734,13 +741,7 @@ export default function Home() {
 
   const handleCerrarSesion = () => {
     limpiarSesion();
-    setSesion(null);
-    setGeojson(null);
-    setAlertas([]);
-    setClientesLista([]);
-    setRecorridas([]);
-    setLoteSeleccionado(null);
-    setMostrarUsuarios(false);
+    limpiarDatosSesion();
   };
 
   if (!sesionVerificada) {

@@ -113,3 +113,14 @@ CREATE TABLE IF NOT EXISTS usuarios (
     creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_usuarios_email ON usuarios (email);
+-- Supabase publica las tablas sin RLS en su API REST. El backend es dueño y no se ve afectado.
+ALTER TABLE usuarios ENABLE ROW LEVEL SECURITY;
+
+-- 10. Suscriptores de Telegram (cliente_id NULL = recibe alertas de toda la cartera)
+CREATE TABLE IF NOT EXISTS suscriptores_telegram (
+    id SERIAL PRIMARY KEY,
+    chat_id TEXT UNIQUE NOT NULL,
+    activo BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    cliente_id INTEGER REFERENCES clientes(id) ON DELETE CASCADE
+);
