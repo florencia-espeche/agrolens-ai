@@ -100,3 +100,16 @@ CREATE TABLE IF NOT EXISTS presupuestos_lote (
     notas_presupuesto TEXT,
     actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 9. Usuarios y Roles Multi-Tenant (ASESOR vs. CLIENTE)
+CREATE TABLE IF NOT EXISTS usuarios (
+    id SERIAL PRIMARY KEY,
+    email VARCHAR(150) UNIQUE NOT NULL,
+    nombre VARCHAR(120) NOT NULL,
+    password_hash TEXT NOT NULL,
+    rol VARCHAR(20) NOT NULL CHECK (rol IN ('ASESOR', 'CLIENTE')),
+    cliente_id INTEGER REFERENCES clientes(id) ON DELETE SET NULL,
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_usuarios_email ON usuarios (email);

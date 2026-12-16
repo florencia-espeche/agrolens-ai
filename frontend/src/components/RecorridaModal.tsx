@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { X, ClipboardCheck, AlertCircle } from "lucide-react";
+import { authFetch } from "@/lib/auth";
 
 export interface RecorridaCampo {
   id: number;
@@ -93,7 +94,7 @@ export default function RecorridaModal({
         }
       }
 
-      const res = await fetch(`${apiUrl}/api/recorridas`, {
+      const res = await authFetch(`${apiUrl}/api/recorridas`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

@@ -25,6 +25,7 @@ import {
   type GeoJsonPolygon,
   type PoligonoImportado,
 } from "@/lib/geoImport";
+import { authFetch } from "@/lib/auth";
 import type { CentroMapaObjetivo } from "@/components/MapaDibujoLote";
 
 const MapaDibujoLote = dynamic(() => import("@/components/MapaDibujoLote"), {
@@ -319,7 +320,7 @@ export default function GestionLotesModal({
     if (esEdicion && loteEditar) {
       setGuardando(true);
       try {
-        const res = await fetch(`${apiUrl}/api/lotes/${loteEditar.id}`, {
+        const res = await authFetch(`${apiUrl}/api/lotes/${loteEditar.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -367,7 +368,7 @@ export default function GestionLotesModal({
         geometry: geometriaActiva,
       };
 
-      const res = await fetch(`${apiUrl}/api/lotes`, {
+      const res = await authFetch(`${apiUrl}/api/lotes`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -404,7 +405,7 @@ export default function GestionLotesModal({
     setGuardando(true);
     setError(null);
     try {
-      const res = await fetch(`${apiUrl}/api/lotes/${loteEditar.id}`, {
+      const res = await authFetch(`${apiUrl}/api/lotes/${loteEditar.id}`, {
         method: "DELETE",
       });
       if (!res.ok) {

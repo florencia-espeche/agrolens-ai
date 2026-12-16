@@ -59,12 +59,30 @@ def ensure_schema(conn: Any) -> None:
             actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
         """,
+        """
+        CREATE TABLE IF NOT EXISTS usuarios (
+            id SERIAL PRIMARY KEY,
+            email VARCHAR(150) UNIQUE NOT NULL,
+            nombre VARCHAR(120) NOT NULL,
+            password_hash TEXT NOT NULL,
+            rol VARCHAR(20) NOT NULL CHECK (rol IN ('ASESOR', 'CLIENTE')),
+            cliente_id INTEGER REFERENCES clientes(id) ON DELETE SET NULL,
+            activo BOOLEAN NOT NULL DEFAULT TRUE,
+            creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_usuarios_email ON usuarios (email);",
     ]
 
     cur = conn.cursor()
     try:
         for stmt in ddl_statements:
             cur.execute(stmt)
+        try:
+            from backend import auth as _auth
+        except ImportError:
+            import auth as _auth
+        _auth.seed_default_admin_if_empty(cur)
         conn.commit()
         _schema_verificado = True
     except Exception:
