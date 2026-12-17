@@ -100,3 +100,27 @@ CREATE TABLE IF NOT EXISTS presupuestos_lote (
     notas_presupuesto TEXT,
     actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 9. Usuarios y Roles Multi-Tenant (ASESOR vs. CLIENTE)
+CREATE TABLE IF NOT EXISTS usuarios (
+    id SERIAL PRIMARY KEY,
+    email VARCHAR(150) UNIQUE NOT NULL,
+    nombre VARCHAR(120) NOT NULL,
+    password_hash TEXT NOT NULL,
+    rol VARCHAR(20) NOT NULL CHECK (rol IN ('ASESOR', 'CLIENTE')),
+    cliente_id INTEGER REFERENCES clientes(id) ON DELETE SET NULL,
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_usuarios_email ON usuarios (email);
+-- Supabase publica las tablas sin RLS en su API REST. El backend es dueño y no se ve afectado.
+ALTER TABLE usuarios ENABLE ROW LEVEL SECURITY;
+
+-- 10. Suscriptores de Telegram (cliente_id NULL = recibe alertas de toda la cartera)
+CREATE TABLE IF NOT EXISTS suscriptores_telegram (
+    id SERIAL PRIMARY KEY,
+    chat_id TEXT UNIQUE NOT NULL,
+    activo BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    cliente_id INTEGER REFERENCES clientes(id) ON DELETE CASCADE
+);

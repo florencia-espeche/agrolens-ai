@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -12,6 +13,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import requests
+
+logger = logging.getLogger("agrolens.servicios")
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 _schema_verificado = False
@@ -59,12 +62,45 @@ def ensure_schema(conn: Any) -> None:
             actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
         """,
+        """
+        CREATE TABLE IF NOT EXISTS usuarios (
+            id SERIAL PRIMARY KEY,
+            email VARCHAR(150) UNIQUE NOT NULL,
+            nombre VARCHAR(120) NOT NULL,
+            password_hash TEXT NOT NULL,
+            rol VARCHAR(20) NOT NULL CHECK (rol IN ('ASESOR', 'CLIENTE')),
+            cliente_id INTEGER REFERENCES clientes(id) ON DELETE SET NULL,
+            activo BOOLEAN NOT NULL DEFAULT TRUE,
+            creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_usuarios_email ON usuarios (email);",
+        # Supabase publica las tablas sin RLS en su API REST. El backend es dueño y no se ve afectado.
+        "ALTER TABLE usuarios ENABLE ROW LEVEL SECURITY;",
+        """
+        CREATE TABLE IF NOT EXISTS suscriptores_telegram (
+            id SERIAL PRIMARY KEY,
+            chat_id TEXT UNIQUE NOT NULL,
+            activo BOOLEAN DEFAULT TRUE,
+            created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+        """,
+        # NULL = recibe las alertas de toda la cartera (perfil ASESOR)
+        """
+        ALTER TABLE suscriptores_telegram
+            ADD COLUMN IF NOT EXISTS cliente_id INTEGER REFERENCES clientes(id) ON DELETE CASCADE;
+        """,
     ]
 
     cur = conn.cursor()
     try:
         for stmt in ddl_statements:
             cur.execute(stmt)
+        try:
+            from backend import auth as _auth
+        except ImportError:
+            import auth as _auth
+        _auth.seed_default_admin_if_empty(cur)
         conn.commit()
         _schema_verificado = True
     except Exception:
@@ -80,8 +116,11 @@ def _limpiar_anillo(coords: list[Any]) -> list[list[float]]:
     for pt in coords:
         if not isinstance(pt, (list, tuple)) or len(pt) < 2:
             continue
-        lon = float(pt[0])
-        lat = float(pt[1])
+        try:
+            lon = float(pt[0])
+            lat = float(pt[1])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Coordenadas no numéricas en el polígono.") from exc
         if not (math.isfinite(lon) and math.isfinite(lat)):
             raise ValueError("Coordenadas no numéricas en el polígono.")
         if not (-180.0 <= lon <= 180.0 and -90.0 <= lat <= 90.0):
@@ -270,10 +309,9 @@ def parsear_geometrias_archivo(
                 if not kml_entries:
                     raise ValueError("El archivo KMZ no contiene ningún archivo .kml interno.")
                 elegido = next((n for n in kml_entries if n.lower().endswith("doc.kml")), kml_entries[0])
-                kml_bytes = zf.read(elegido)
-                if len(kml_bytes) > MAX_UPLOAD_BYTES:
+                if zf.getinfo(elegido).file_size > MAX_UPLOAD_BYTES:
                     raise ValueError("El KML interno supera el tamaño máximo permitido (5 MB).")
-                kml_texto = kml_bytes.decode("utf-8", errors="replace")
+                kml_texto = zf.read(elegido).decode("utf-8", errors="replace")
                 return _parsear_kml_texto(kml_texto)
         except zipfile.BadZipFile as exc:
             raise ValueError("El archivo KMZ está dañado o no es un ZIP válido.") from exc
@@ -287,6 +325,8 @@ def parsear_geometrias_archivo(
 
     if not texto or not texto.strip():
         raise ValueError("El archivo recibido está vacío.")
+    if len(texto) > MAX_UPLOAD_BYTES:
+        raise ValueError("El archivo supera el tamaño máximo permitido (5 MB).")
 
     if nombre_lower.endswith(".kml") or texto.lstrip().startswith("<"):
         return _parsear_kml_texto(texto)
@@ -320,7 +360,7 @@ def ingestar_clima_nasa_power(conn: Any, lote_id: int, lat: float, lon: float, d
         res.raise_for_status()
         parametros = res.json()["properties"]["parameter"]
     except Exception as exc:
-        print(f"[NASA POWER] No se pudo precargar clima para lote {lote_id}: {exc}")
+        logger.warning("No se pudo precargar clima de NASA POWER para el lote %s: %s", lote_id, exc)
         return 0
 
     insertados = 0
@@ -358,9 +398,9 @@ def ingestar_clima_nasa_power(conn: Any, lote_id: int, lat: float, lon: float, d
             insertados += 1
         conn.commit()
         return insertados
-    except Exception as exc:
+    except Exception:
         conn.rollback()
-        print(f"[NASA POWER] Error guardando clima para lote {lote_id}: {exc}")
+        logger.exception("Error guardando clima de NASA POWER para el lote %s", lote_id)
         return 0
     finally:
         cur.close()
@@ -388,5 +428,5 @@ def disparar_etl_satelital_github() -> bool:
         )
         return res.status_code in (201, 204)
     except Exception as exc:
-        print(f"[GitHub Actions] No se pudo disparar daily_etl.yml: {exc}")
+        logger.warning("No se pudo disparar daily_etl.yml en GitHub Actions: %s", exc)
         return False

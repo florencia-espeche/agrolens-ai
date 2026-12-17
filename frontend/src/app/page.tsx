@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import dynamic from "next/dynamic";
 import type { FeatureCollection } from "geojson";
 import {
@@ -15,6 +15,8 @@ import {
   Plus,
   ClipboardCheck,
   X,
+  LogOut,
+  Users,
 } from "lucide-react";
 import GraficosLote, { type SeriesLote } from "@/components/GraficosLote";
 import ChatLote, { type DatoCombinadoLote } from "@/components/ChatLote";
@@ -23,6 +25,8 @@ import KpisGerenciales from "@/components/KpisGerenciales";
 import ModuloEconomico from "@/components/ModuloEconomico";
 import ResumenLoteActivo from "@/components/ResumenLoteActivo";
 import MinutaGestionModal from "@/components/MinutaGestionModal";
+import LoginScreen from "@/components/LoginScreen";
+import UsuariosModal from "@/components/UsuariosModal";
 import GestionLotesModal, {
   type ClienteDisponible,
   type LoteEditable,
@@ -32,6 +36,13 @@ import RecorridaModal, {
   type ContextoRecorrida,
   type RecorridaCampo,
 } from "@/components/RecorridaModal";
+import {
+  authFetch,
+  leerSesionGuardada,
+  limpiarSesion,
+  onSesionExpirada,
+  type SesionGuardada,
+} from "@/lib/auth";
 import {
   ESCENARIOS,
   SUPUESTOS_DEFAULT,
@@ -134,6 +145,10 @@ const parseDiagnostico = (texto: string): DiagnosticoEstructurado => {
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 export default function Home() {
+  const [sesion, setSesion] = useState<SesionGuardada | null>(null);
+  const [sesionVerificada, setSesionVerificada] = useState(false);
+  const [mostrarUsuarios, setMostrarUsuarios] = useState(false);
+
   const [geojson, setGeojson] = useState<FeatureCollection | null>(null);
   const [alertas, setAlertas] = useState<Alerta[]>([]);
   const [filtroEstado, setFiltroEstado] = useState<string>("todas");
@@ -194,7 +209,7 @@ export default function Home() {
     setSincronizandoEconomia(true);
     timerGuardadoEcoRef.current = setTimeout(async () => {
       try {
-        const res = await fetch(`${API_URL}/api/economia/configuracion`, {
+        const res = await authFetch(`${API_URL}/api/economia/configuracion`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -468,11 +483,12 @@ export default function Home() {
   const recargarDatos = async () => {
     try {
       const [resLotes, resAlertas, resClientes, resRecorridas] = await Promise.all([
-        fetch(`${API_URL}/api/lotes`),
-        fetch(`${API_URL}/api/alertas`),
-        fetch(`${API_URL}/api/clientes`),
-        fetch(`${API_URL}/api/recorridas`),
+        authFetch(`${API_URL}/api/lotes`),
+        authFetch(`${API_URL}/api/alertas`),
+        authFetch(`${API_URL}/api/clientes`),
+        authFetch(`${API_URL}/api/recorridas`),
       ]);
+      if (!resLotes.ok || !resAlertas.ok) return;
       const dataLotes = (await resLotes.json()) as FeatureCollection;
       const dataAlertas = (await resAlertas.json()) as Alerta[];
       setGeojson(dataLotes);
@@ -488,16 +504,43 @@ export default function Home() {
     }
   };
 
+  // Borra los datos en pantalla para que no los vea el próximo usuario que ingrese
+  const limpiarDatosSesion = useCallback(() => {
+    setSesion(null);
+    setGeojson(null);
+    setAlertas([]);
+    setClientesLista([]);
+    setRecorridas([]);
+    setLoteSeleccionado(null);
+    setMostrarUsuarios(false);
+  }, []);
+
   useEffect(() => {
+    let activo = true;
+    Promise.resolve().then(() => {
+      if (!activo) return;
+      setSesion(leerSesionGuardada());
+      setSesionVerificada(true);
+    });
+    const unsub = onSesionExpirada(limpiarDatosSesion);
+    return () => {
+      activo = false;
+      unsub();
+    };
+  }, [limpiarDatosSesion]);
+
+  useEffect(() => {
+    if (!sesion) return;
     let cancelado = false;
     const inicializar = async () => {
       try {
         const [resLotes, resAlertas, resClientes, resRecorridas] = await Promise.all([
-          fetch(`${API_URL}/api/lotes`),
-          fetch(`${API_URL}/api/alertas`),
-          fetch(`${API_URL}/api/clientes`),
-          fetch(`${API_URL}/api/recorridas`),
+          authFetch(`${API_URL}/api/lotes`),
+          authFetch(`${API_URL}/api/alertas`),
+          authFetch(`${API_URL}/api/clientes`),
+          authFetch(`${API_URL}/api/recorridas`),
         ]);
+        if (!resLotes.ok || !resAlertas.ok) return;
         const dataLotes = (await resLotes.json()) as FeatureCollection;
         const dataAlertas = (await resAlertas.json()) as Alerta[];
         if (cancelado) return;
@@ -527,14 +570,15 @@ export default function Home() {
     return () => {
       cancelado = true;
     };
-  }, []);
+  }, [sesion]);
 
   // Carga configuración económica compartida desde PostgreSQL al cambiar establecimiento/campaña
   useEffect(() => {
+    if (!sesion) return;
     let cancelado = false;
     const cargarEconomiaBd = async () => {
       try {
-        const res = await fetch(
+        const res = await authFetch(
           `${API_URL}/api/economia/configuracion?ambito=${encodeURIComponent(ambitoEconomico)}`
         );
         if (!res.ok || cancelado) return;
@@ -575,12 +619,12 @@ export default function Home() {
     return () => {
       cancelado = true;
     };
-  }, [ambitoEconomico]);
+  }, [ambitoEconomico, sesion]);
 
   const handleSavePresupuestoLote = async (loteId: number, body: PresupuestoLote) => {
     setSincronizandoEconomia(true);
     try {
-      const res = await fetch(`${API_URL}/api/economia/lotes/${loteId}`, {
+      const res = await authFetch(`${API_URL}/api/economia/lotes/${loteId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -597,14 +641,14 @@ export default function Home() {
   };
 
   useEffect(() => {
-    if (!loteActivoId) return;
+    if (!sesion || !loteActivoId) return;
     const cargarSeriesYPronostico = async () => {
       setCargandoSeries(true);
       setCargandoPronostico(true);
       try {
         const [resSeries, resPronostico] = await Promise.allSettled([
-          fetch(`${API_URL}/api/lotes/${loteActivoId}/series?dias=90`),
-          fetch(`${API_URL}/api/lotes/${loteActivoId}/pronostico?dias=7`),
+          authFetch(`${API_URL}/api/lotes/${loteActivoId}/series?dias=90`),
+          authFetch(`${API_URL}/api/lotes/${loteActivoId}/pronostico?dias=7`),
         ]);
 
         if (resSeries.status === "fulfilled" && resSeries.value.ok) {
@@ -626,7 +670,7 @@ export default function Home() {
       }
     };
     cargarSeriesYPronostico();
-  }, [loteActivoId]);
+  }, [loteActivoId, sesion]);
 
   const seleccionarLoteConZoom = (id: number) => {
     setLoteSeleccionado(id);
@@ -637,7 +681,7 @@ export default function Home() {
     setActualizandoAlertaId(alertaId);
     setErrorAlerta(null);
     try {
-      const res = await fetch(`${API_URL}/api/alertas/${alertaId}`, {
+      const res = await authFetch(`${API_URL}/api/alertas/${alertaId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ estado: nuevoEstado }),
@@ -682,7 +726,7 @@ export default function Home() {
     setEstadoSub("loading");
 
     try {
-      const res = await fetch(`${API_URL}/api/suscribir-telegram`, {
+      const res = await authFetch(`${API_URL}/api/suscribir-telegram`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatId.trim() }),
@@ -694,6 +738,31 @@ export default function Home() {
       setEstadoSub("error");
     }
   };
+
+  const handleCerrarSesion = () => {
+    limpiarSesion();
+    limpiarDatosSesion();
+  };
+
+  if (!sesionVerificada) {
+    return (
+      <div className="min-h-screen w-full bg-slate-950 text-slate-400 flex items-center justify-center text-sm">
+        Cargando AgroLens AI...
+      </div>
+    );
+  }
+
+  if (!sesion) {
+    return (
+      <LoginScreen
+        apiUrl={API_URL}
+        onLoginSuccess={(nuevaSesion) => {
+          setCargando(true);
+          setSesion(nuevaSesion);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-slate-950 text-slate-100 print:overflow-visible print:bg-white print:text-slate-950">
@@ -746,6 +815,37 @@ export default function Home() {
                   geojsonFiltrado.features.length === 1 ? "lote activo" : "lotes activos"
                 }`
               : "Conectando..."}
+          </div>
+
+          <div className="flex items-center gap-2 border-l border-slate-800 pl-3">
+            <div className="text-right leading-tight">
+              <p className="text-xs font-medium text-slate-200">{sesion.user.nombre}</p>
+              <p className="text-[10px] text-slate-400">
+                {sesion.user.rol === "ASESOR"
+                  ? "Asesor · Cartera completa"
+                  : sesion.user.cliente_nombre || "Productor"}
+              </p>
+            </div>
+            {sesion.user.rol === "ASESOR" && (
+              <button
+                type="button"
+                onClick={() => setMostrarUsuarios(true)}
+                title="Gestionar usuarios y accesos"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition cursor-pointer"
+              >
+                <Users className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="hidden sm:inline">Usuarios</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleCerrarSesion}
+              title="Cerrar sesión"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-rose-500/40 hover:text-rose-300 transition cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Salir</span>
+            </button>
           </div>
         </div>
       </header>
@@ -1384,6 +1484,15 @@ export default function Home() {
           onSoloCambiarEstado={async (alertaId, nuevoEstado) => {
             await actualizarEstadoAlerta(alertaId, nuevoEstado);
           }}
+        />
+      )}
+
+      {mostrarUsuarios && sesion.user.rol === "ASESOR" && (
+        <UsuariosModal
+          apiUrl={API_URL}
+          clientes={clientesLista}
+          usuarioActualId={sesion.user.id}
+          onCerrar={() => setMostrarUsuarios(false)}
         />
       )}
     </div>

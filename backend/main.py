@@ -1,22 +1,33 @@
+# La telemetría se configura antes de importar FastAPI para que mida las solicitudes.
+try:
+    from backend.telemetria import configurar_telemetria
+except ImportError:
+    from telemetria import configurar_telemetria
+
+configurar_telemetria()
+
 import os
 import json
+import logging
 from datetime import date
 from typing import List, Dict, Any, Optional
 import psycopg2
-from psycopg2.extras import RealDictCursor
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from dotenv import load_dotenv
 import requests
 from google import genai
 
 try:
     from backend import agro_services
+    from backend import auth
+    from backend.db import get_db_connection
 except ImportError:
     import agro_services
+    import auth
+    from db import get_db_connection
 
-load_dotenv()
+logger = logging.getLogger("agrolens.api")
 
 app = FastAPI(
     title="AgroLens AI API",
@@ -36,12 +47,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-def get_db_connection():
-    conn = psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
-    agro_services.ensure_schema(conn)
-    return conn
-
 
 class EstadoAlertaUpdate(BaseModel):
     estado: str  # 'PENDIENTE', 'EN_REVISION', 'RESUELTA'
@@ -103,6 +108,27 @@ class PresupuestoLoteUpdate(BaseModel):
     notas_presupuesto: Optional[str] = None
 
 
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class UsuarioCreateRequest(BaseModel):
+    email: str
+    nombre: str
+    password: str
+    rol: str = "CLIENTE"
+    cliente_id: Optional[int] = None
+
+
+class UsuarioUpdateRequest(BaseModel):
+    nombre: Optional[str] = None
+    rol: Optional[str] = None
+    cliente_id: Optional[int] = None
+    activo: Optional[bool] = None
+    password: Optional[str] = None
+
+
 def _validar_fecha_iso(valor: Optional[str]) -> Optional[date]:
     if valor is None or not valor.strip():
         return None
@@ -120,17 +146,266 @@ def health_check():
     return {"status": "ok", "service": "AgroLens AI API"}
 
 
-@app.get("/api/clientes")
-def listar_clientes():
-    """Devuelve los establecimientos / clientes registrados para vincular lotes nuevos."""
+@app.get("/health")
+def estado_servicio():
+    """Comprueba la API y la base de datos. Responde 503 si la base no está disponible."""
     conn = get_db_connection()
     cur = conn.cursor()
     try:
-        cur.execute("""
-            SELECT id, nombre_razon_social, email_contacto, zona_productiva
-            FROM clientes
-            ORDER BY nombre_razon_social ASC;
-        """)
+        cur.execute("SELECT 1 AS ok;")
+        cur.fetchone()
+        return {"status": "ok", "database": "ok"}
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.post("/api/auth/login")
+def login(req: LoginRequest):
+    """Autentica un usuario por email/contraseña y devuelve un token JWT."""
+    email = req.email.strip().lower()
+    if not email or not req.password:
+        raise HTTPException(status_code=400, detail="Email y contraseña obligatorios.")
+    auth.verificar_limite_intentos(email)
+
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            SELECT u.id, u.email, u.nombre, u.password_hash, u.rol, u.cliente_id, u.activo,
+                   c.nombre_razon_social AS cliente_nombre
+            FROM usuarios u
+            LEFT JOIN clientes c ON u.cliente_id = c.id
+            WHERE LOWER(u.email) = %s
+            LIMIT 1;
+            """,
+            (email,),
+        )
+        user = cur.fetchone()
+        if not auth.credenciales_validas(req.password, user["password_hash"] if user else None):
+            auth.registrar_intento_fallido(email)
+            raise HTTPException(status_code=401, detail="Credenciales inválidas.")
+        if not user["activo"]:
+            raise HTTPException(status_code=403, detail="Usuario deshabilitado. Contacte al asesor.")
+
+        auth.limpiar_intentos(email)
+        token = auth.create_access_token(user)
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "user": {
+                "id": user["id"],
+                "email": user["email"],
+                "nombre": user["nombre"],
+                "rol": user["rol"],
+                "cliente_id": user["cliente_id"],
+                "cliente_nombre": user["cliente_nombre"],
+            },
+        }
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/api/auth/me")
+def obtener_perfil_actual(user: Dict[str, Any] = Depends(auth.get_current_user)):
+    """Devuelve el perfil del usuario autenticado verificado contra la BD."""
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            SELECT u.id, u.email, u.nombre, u.rol, u.cliente_id, u.activo,
+                   c.nombre_razon_social AS cliente_nombre
+            FROM usuarios u
+            LEFT JOIN clientes c ON u.cliente_id = c.id
+            WHERE u.id = %s
+            LIMIT 1;
+            """,
+            (user["id"],),
+        )
+        row = cur.fetchone()
+        if not row or not row["activo"]:
+            raise HTTPException(status_code=401, detail="Sesión inválida o usuario deshabilitado.")
+        row.pop("activo", None)
+        return row
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/api/auth/usuarios")
+def listar_usuarios(_asesor: Dict[str, Any] = Depends(auth.require_asesor)):
+    """Lista todos los usuarios del sistema (solo Asesor)."""
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            SELECT u.id, u.email, u.nombre, u.rol, u.cliente_id, u.activo, u.creado_en,
+                   c.nombre_razon_social AS cliente_nombre
+            FROM usuarios u
+            LEFT JOIN clientes c ON u.cliente_id = c.id
+            ORDER BY u.id ASC;
+            """
+        )
+        return cur.fetchall()
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.post("/api/auth/usuarios", status_code=201)
+def crear_usuario(
+    req: UsuarioCreateRequest,
+    _asesor: Dict[str, Any] = Depends(auth.require_asesor),
+):
+    """Crea un usuario ASESOR o CLIENTE vinculado a un establecimiento (solo Asesor)."""
+    email = req.email.strip().lower()
+    nombre = req.nombre.strip()
+    rol = req.rol.strip().upper()
+    if not email or not nombre:
+        raise HTTPException(status_code=400, detail="Email y nombre son obligatorios.")
+    if rol not in auth.ROLES_VALIDOS:
+        raise HTTPException(status_code=400, detail="Rol inválido. Use ASESOR o CLIENTE.")
+    if rol == "CLIENTE" and req.cliente_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Un usuario CLIENTE debe estar vinculado a un establecimiento.",
+        )
+
+    try:
+        pwd_hash = auth.hash_password(req.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    cliente_id = req.cliente_id if rol == "CLIENTE" else None
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        if cliente_id is not None:
+            cur.execute("SELECT id FROM clientes WHERE id = %s;", (cliente_id,))
+            if not cur.fetchone():
+                raise HTTPException(status_code=404, detail="Establecimiento no encontrado.")
+
+        cur.execute(
+            """
+            INSERT INTO usuarios (email, nombre, password_hash, rol, cliente_id, activo)
+            VALUES (%s, %s, %s, %s, %s, TRUE)
+            RETURNING id, email, nombre, rol, cliente_id, activo, creado_en;
+            """,
+            (email, nombre, pwd_hash, rol, cliente_id),
+        )
+        creado = cur.fetchone()
+        conn.commit()
+        return creado
+    except HTTPException:
+        conn.rollback()
+        raise
+    except psycopg2.errors.UniqueViolation as exc:
+        conn.rollback()
+        raise HTTPException(status_code=409, detail="Ya existe un usuario con ese email.") from exc
+    except Exception as exc:
+        conn.rollback()
+        logger.exception("Error creando usuario")
+        raise HTTPException(status_code=500, detail="Error creando usuario.") from exc
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.patch("/api/auth/usuarios/{usuario_id}")
+def actualizar_usuario(
+    usuario_id: int,
+    body: UsuarioUpdateRequest,
+    asesor: Dict[str, Any] = Depends(auth.require_asesor),
+):
+    """Actualiza rol, establecimiento, estado o contraseña de un usuario (solo Asesor)."""
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT * FROM usuarios WHERE id = %s;", (usuario_id,))
+        actual = cur.fetchone()
+        if not actual:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado.")
+
+        nombre = body.nombre.strip() if body.nombre is not None else actual["nombre"]
+        if not nombre:
+            raise HTTPException(status_code=400, detail="El nombre no puede quedar vacío.")
+        rol = body.rol.strip().upper() if body.rol is not None else actual["rol"]
+        if rol not in auth.ROLES_VALIDOS:
+            raise HTTPException(status_code=400, detail="Rol inválido.")
+        if usuario_id == asesor["id"] and rol != "ASESOR":
+            raise HTTPException(status_code=400, detail="No puedes quitarte tu propio perfil de Asesor.")
+
+        activo = body.activo if body.activo is not None else actual["activo"]
+        if usuario_id == asesor["id"] and not activo:
+            raise HTTPException(status_code=400, detail="No puedes desactivar tu propio usuario.")
+
+        cliente_id = body.cliente_id if body.cliente_id is not None else actual["cliente_id"]
+        if rol == "ASESOR":
+            cliente_id = None
+        elif cliente_id is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Un usuario CLIENTE debe estar vinculado a un establecimiento.",
+            )
+        else:
+            cur.execute("SELECT id FROM clientes WHERE id = %s;", (cliente_id,))
+            if not cur.fetchone():
+                raise HTTPException(status_code=404, detail="Establecimiento no encontrado.")
+
+        pwd_hash = actual["password_hash"]
+        if body.password is not None and body.password.strip():
+            try:
+                pwd_hash = auth.hash_password(body.password)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        cur.execute(
+            """
+            UPDATE usuarios
+            SET nombre = %s, rol = %s, cliente_id = %s, activo = %s, password_hash = %s
+            WHERE id = %s
+            RETURNING id, email, nombre, rol, cliente_id, activo;
+            """,
+            (nombre, rol, cliente_id, activo, pwd_hash, usuario_id),
+        )
+        actualizado = cur.fetchone()
+        conn.commit()
+        auth.olvidar_usuario(usuario_id)
+        return actualizado
+    except HTTPException:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/api/clientes")
+def listar_clientes(user: Dict[str, Any] = Depends(auth.get_current_user)):
+    """Devuelve los establecimientos visibles según el rol del usuario."""
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        if user["rol"] == "CLIENTE":
+            cur.execute(
+                """
+                SELECT id, nombre_razon_social, email_contacto, zona_productiva
+                FROM clientes
+                WHERE id = %s
+                ORDER BY nombre_razon_social ASC;
+                """,
+                (user.get("cliente_id"),),
+            )
+        else:
+            cur.execute("""
+                SELECT id, nombre_razon_social, email_contacto, zona_productiva
+                FROM clientes
+                ORDER BY nombre_razon_social ASC;
+            """)
         return cur.fetchall()
     finally:
         cur.close()
@@ -138,7 +413,10 @@ def listar_clientes():
 
 
 @app.post("/api/lotes/parsear-archivo")
-def parsear_archivo_poligonos(req: ArchivoPoligonoRequest):
+def parsear_archivo_poligonos(
+    req: ArchivoPoligonoRequest,
+    _user: Dict[str, Any] = Depends(auth.get_current_user),
+):
     """Extrae polígonos desde KML, KMZ o GeoJSON para previsualización antes de guardar."""
     try:
         poligonos = agro_services.parsear_geometrias_archivo(
@@ -152,15 +430,20 @@ def parsear_archivo_poligonos(req: ArchivoPoligonoRequest):
 
 
 @app.get("/api/lotes")
-def obtener_lotes_geojson():
+def obtener_lotes_geojson(user: Dict[str, Any] = Depends(auth.get_current_user)):
     """
-    Devuelve los lotes en formato GeoJSON FeatureCollection con su último NDVI,
-    metadatos fenológicos/económicos y severidad de alerta activa.
+    Devuelve los lotes en formato GeoJSON FeatureCollection aislados por cliente si rol == CLIENTE.
     """
     conn = get_db_connection()
     cur = conn.cursor()
     try:
-        cur.execute("""
+        where_clause = ""
+        params: list[Any] = []
+        if user["rol"] == "CLIENTE":
+            where_clause = "WHERE l.cliente_id = %s"
+            params.append(user.get("cliente_id"))
+
+        cur.execute(f"""
             SELECT 
                 l.id,
                 l.cliente_id,
@@ -208,8 +491,9 @@ def obtener_lotes_geojson():
                 ORDER BY s.fecha_imagen DESC
                 LIMIT 1
             ) ult ON TRUE
+            {where_clause}
             ORDER BY l.id ASC;
-        """)
+        """, params)
         rows = cur.fetchall()
 
         features = []
@@ -285,9 +569,12 @@ def _resolver_o_crear_cliente(
 
 
 @app.post("/api/lotes", status_code=201)
-def crear_lote(req: LoteCreateRequest):
+def crear_lote(
+    req: LoteCreateRequest,
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
     """
-    Crea un lote (y opcionalmente su establecimiento), calcula hectáreas en PostGIS,
+    Crea un lote (y opcionalmente su establecimiento si es ASESOR), calcula hectáreas en PostGIS,
     precarga el historial climático de NASA POWER y dispara opcionalmente el ETL satelital.
     """
     nombre_lote = req.nombre_lote.strip()
@@ -306,9 +593,16 @@ def crear_lote(req: LoteCreateRequest):
     conn = get_db_connection()
     cur = conn.cursor()
     try:
-        cliente_id, cliente_nombre = _resolver_o_crear_cliente(
-            cur, req.cliente_id, req.nuevo_cliente
-        )
+        if user["rol"] == "CLIENTE":
+            if user.get("cliente_id") is None:
+                raise HTTPException(status_code=403, detail="Usuario sin establecimiento asignado.")
+            cliente_id, cliente_nombre = _resolver_o_crear_cliente(
+                cur, user["cliente_id"], None
+            )
+        else:
+            cliente_id, cliente_nombre = _resolver_o_crear_cliente(
+                cur, req.cliente_id, req.nuevo_cliente
+            )
 
         geom_json = json.dumps(geom_norm)
         cur.execute(
@@ -357,7 +651,8 @@ def crear_lote(req: LoteCreateRequest):
         raise
     except Exception as exc:
         conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Error creando lote: {exc}") from exc
+        logger.exception("Error creando lote")
+        raise HTTPException(status_code=500, detail="Error creando lote.") from exc
     finally:
         cur.close()
 
@@ -385,11 +680,16 @@ def crear_lote(req: LoteCreateRequest):
 
 
 @app.patch("/api/lotes/{lote_id}")
-def actualizar_lote(lote_id: int, body: LoteUpdateRequest):
-    """Permite editar dueño, nombre, cultivo, campaña o fecha de siembra de un lote existente."""
+def actualizar_lote(
+    lote_id: int,
+    body: LoteUpdateRequest,
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
+    """Permite editar dueño (solo ASESOR), nombre, cultivo, campaña o fecha de siembra."""
     conn = get_db_connection()
     cur = conn.cursor()
     try:
+        auth.verificar_acceso_lote(cur, lote_id, user)
         cur.execute(
             "SELECT id, cliente_id, nombre_lote, cultivo_actual, campana, fecha_siembra FROM lotes WHERE id = %s;",
             (lote_id,),
@@ -399,7 +699,7 @@ def actualizar_lote(lote_id: int, body: LoteUpdateRequest):
             raise HTTPException(status_code=404, detail="Lote no encontrado.")
 
         cliente_id = actual["cliente_id"]
-        if body.cliente_id is not None or body.nuevo_cliente is not None:
+        if user["rol"] == "ASESOR" and (body.cliente_id is not None or body.nuevo_cliente is not None):
             cliente_id, _ = _resolver_o_crear_cliente(
                 cur, body.cliente_id, body.nuevo_cliente
             )
@@ -441,11 +741,15 @@ def actualizar_lote(lote_id: int, body: LoteUpdateRequest):
 
 
 @app.delete("/api/lotes/{lote_id}")
-def eliminar_lote(lote_id: int):
-    """Elimina un lote y sus series asociadas (cascada configurada en esquema)."""
+def eliminar_lote(
+    lote_id: int,
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
+    """Elimina un lote y sus series asociadas (aislado por cliente)."""
     conn = get_db_connection()
     cur = conn.cursor()
     try:
+        auth.verificar_acceso_lote(cur, lote_id, user)
         cur.execute("DELETE FROM lotes WHERE id = %s RETURNING id, nombre_lote;", (lote_id,))
         borrado = cur.fetchone()
         if not borrado:
@@ -458,11 +762,18 @@ def eliminar_lote(lote_id: int):
 
 
 @app.get("/api/recorridas")
-def listar_recorridas(lote_id: Optional[int] = Query(None), limit: int = Query(50, ge=1, le=200)):
-    """Devuelve la bitácora de recorridas a campo (opcionalmente filtrada por lote)."""
+def listar_recorridas(
+    lote_id: Optional[int] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
+    """Devuelve la bitácora de recorridas a campo aislada por cliente si rol == CLIENTE."""
     conn = get_db_connection()
     cur = conn.cursor()
     try:
+        if lote_id is not None:
+            auth.verificar_acceso_lote(cur, lote_id, user)
+
         query = """
             SELECT
                 r.id,
@@ -480,10 +791,16 @@ def listar_recorridas(lote_id: Optional[int] = Query(None), limit: int = Query(5
             JOIN lotes l ON r.lote_id = l.id
             LEFT JOIN alertas_ia a ON r.alerta_id = a.id
         """
+        condiciones: list[str] = []
         params: list[Any] = []
+        if user["rol"] == "CLIENTE":
+            condiciones.append("l.cliente_id = %s")
+            params.append(user.get("cliente_id"))
         if lote_id is not None:
-            query += " WHERE r.lote_id = %s"
+            condiciones.append("r.lote_id = %s")
             params.append(lote_id)
+        if condiciones:
+            query += " WHERE " + " AND ".join(condiciones)
         query += " ORDER BY r.fecha_recorrida DESC, r.id DESC LIMIT %s;"
         params.append(limit)
 
@@ -499,7 +816,10 @@ def listar_recorridas(lote_id: Optional[int] = Query(None), limit: int = Query(5
 
 
 @app.post("/api/recorridas", status_code=201)
-def registrar_recorrida(req: RecorridaCreateRequest):
+def registrar_recorrida(
+    req: RecorridaCreateRequest,
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
     """
     Registra una nota de recorrida a campo y, si se indica una alerta y estado nuevo,
     actualiza dicha alerta dentro de la misma transacción.
@@ -521,9 +841,14 @@ def registrar_recorrida(req: RecorridaCreateRequest):
     conn = get_db_connection()
     cur = conn.cursor()
     try:
-        cur.execute("SELECT id FROM lotes WHERE id = %s;", (req.lote_id,))
-        if not cur.fetchone():
-            raise HTTPException(status_code=404, detail="Lote no encontrado.")
+        auth.verificar_acceso_lote(cur, req.lote_id, user)
+        if req.alerta_id is not None:
+            cur.execute(
+                "SELECT 1 FROM alertas_ia WHERE id = %s AND lote_id = %s;",
+                (req.alerta_id, req.lote_id),
+            )
+            if not cur.fetchone():
+                raise HTTPException(status_code=404, detail="La alerta no corresponde a este lote.")
 
         cur.execute(
             """
@@ -568,18 +893,36 @@ def registrar_recorrida(req: RecorridaCreateRequest):
         raise
     except Exception as exc:
         conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Error registrando recorrida: {exc}") from exc
+        logger.exception("Error registrando recorrida")
+        raise HTTPException(status_code=500, detail="Error registrando recorrida.") from exc
     finally:
         cur.close()
         conn.close()
 
 
 @app.get("/api/economia/configuracion")
-def obtener_configuracion_economica(ambito: str = Query("todos::todas")):
-    """Obtiene supuestos económicos persistidos para un ámbito cartera/cliente y presupuestos por lote."""
+def obtener_configuracion_economica(
+    ambito: str = Query("todos::todas"),
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
+    """Obtiene supuestos económicos persistidos y presupuestos por lote aislados por cliente."""
     conn = get_db_connection()
     cur = conn.cursor()
     try:
+        ambito_efectivo = ambito
+        if user["rol"] == "CLIENTE":
+            cur.execute(
+                "SELECT nombre_razon_social FROM clientes WHERE id = %s;",
+                (user.get("cliente_id"),),
+            )
+            cli = cur.fetchone()
+            nombre_cli = cli["nombre_razon_social"] if cli else ""
+            if "::" in ambito and nombre_cli:
+                _, campana_parte = ambito.split("::", 1)
+                ambito_efectivo = f"{nombre_cli}::{campana_parte}"
+            elif nombre_cli:
+                ambito_efectivo = f"{nombre_cli}::todas"
+
         cur.execute(
             """
             SELECT clave_ambito, supuestos_cultivo, es_campo_alquilado, arriendo_qq_soja, escenario, actualizado_en
@@ -587,18 +930,29 @@ def obtener_configuracion_economica(ambito: str = Query("todos::todas")):
             WHERE clave_ambito = %s
             LIMIT 1;
             """,
-            (ambito,),
+            (ambito_efectivo,),
         )
         config = cur.fetchone()
         if config and config.get("arriendo_qq_soja") is not None:
             config["arriendo_qq_soja"] = float(config["arriendo_qq_soja"])
 
-        cur.execute(
-            """
-            SELECT lote_id, rinde_objetivo_qq_ha, costo_extra_usd_ha, notas_presupuesto
-            FROM presupuestos_lote;
-            """
-        )
+        if user["rol"] == "CLIENTE":
+            cur.execute(
+                """
+                SELECT p.lote_id, p.rinde_objetivo_qq_ha, p.costo_extra_usd_ha, p.notas_presupuesto
+                FROM presupuestos_lote p
+                JOIN lotes l ON l.id = p.lote_id
+                WHERE l.cliente_id = %s;
+                """,
+                (user.get("cliente_id"),),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT lote_id, rinde_objetivo_qq_ha, costo_extra_usd_ha, notas_presupuesto
+                FROM presupuestos_lote;
+                """
+            )
         presupuestos = {}
         for row in cur.fetchall():
             presupuestos[str(row["lote_id"])] = {
@@ -618,11 +972,26 @@ def obtener_configuracion_economica(ambito: str = Query("todos::todas")):
 
 
 @app.put("/api/economia/configuracion")
-def guardar_configuracion_economica(body: ConfigEconomicaUpdate):
+def guardar_configuracion_economica(
+    body: ConfigEconomicaUpdate,
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
     """Guarda los supuestos económicos, arriendo y escenario para un ámbito en PostgreSQL."""
     conn = get_db_connection()
     cur = conn.cursor()
     try:
+        ambito_efectivo = body.ambito
+        if user["rol"] == "CLIENTE":
+            cur.execute(
+                "SELECT nombre_razon_social FROM clientes WHERE id = %s;",
+                (user.get("cliente_id"),),
+            )
+            cli = cur.fetchone()
+            if not cli:
+                raise HTTPException(status_code=403, detail="Usuario sin establecimiento asignado.")
+            campana_parte = body.ambito.split("::", 1)[1] if "::" in body.ambito else "todas"
+            ambito_efectivo = f"{cli['nombre_razon_social']}::{campana_parte}"
+
         cur.execute(
             """
             INSERT INTO configuracion_economica_cartera
@@ -637,7 +1006,7 @@ def guardar_configuracion_economica(body: ConfigEconomicaUpdate):
             RETURNING clave_ambito, supuestos_cultivo, es_campo_alquilado, arriendo_qq_soja, escenario;
             """,
             (
-                body.ambito,
+                ambito_efectivo,
                 json.dumps(body.supuestos_cultivo),
                 body.es_campo_alquilado,
                 body.arriendo_qq_soja,
@@ -649,23 +1018,29 @@ def guardar_configuracion_economica(body: ConfigEconomicaUpdate):
         if saved.get("arriendo_qq_soja") is not None:
             saved["arriendo_qq_soja"] = float(saved["arriendo_qq_soja"])
         return saved
+    except HTTPException:
+        conn.rollback()
+        raise
     except Exception as exc:
         conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Error guardando configuración económica: {exc}") from exc
+        logger.exception("Error guardando configuración económica")
+        raise HTTPException(status_code=500, detail="Error guardando configuración económica.") from exc
     finally:
         cur.close()
         conn.close()
 
 
 @app.put("/api/economia/lotes/{lote_id}")
-def guardar_presupuesto_lote(lote_id: int, body: PresupuestoLoteUpdate):
+def guardar_presupuesto_lote(
+    lote_id: int,
+    body: PresupuestoLoteUpdate,
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
     """Guarda rinde objetivo individual y costos extra ejecutados para un lote específico."""
     conn = get_db_connection()
     cur = conn.cursor()
     try:
-        cur.execute("SELECT id FROM lotes WHERE id = %s;", (lote_id,))
-        if not cur.fetchone():
-            raise HTTPException(status_code=404, detail="Lote no encontrado.")
+        auth.verificar_acceso_lote(cur, lote_id, user)
 
         cur.execute(
             """
@@ -703,21 +1078,25 @@ def guardar_presupuesto_lote(lote_id: int, body: PresupuestoLoteUpdate):
         raise
     except Exception as exc:
         conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Error guardando presupuesto del lote: {exc}") from exc
+        logger.exception("Error guardando presupuesto del lote %s", lote_id)
+        raise HTTPException(status_code=500, detail="Error guardando presupuesto del lote.") from exc
     finally:
         cur.close()
         conn.close()
 
 @app.get("/api/lotes/{lote_id}/series")
-def obtener_series_lote(lote_id: int, dias: int = Query(90, ge=7, le=365)):
+def obtener_series_lote(
+    lote_id: int,
+    dias: int = Query(90, ge=7, le=365),
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
     """Devuelve las series temporales de clima (NASA POWER) e índices (Sentinel-2) de un lote."""
     conn = get_db_connection()
     cur = conn.cursor()
     try:
+        auth.verificar_acceso_lote(cur, lote_id, user)
         cur.execute("SELECT id, nombre_lote, cultivo_actual FROM lotes WHERE id = %s;", (lote_id,))
         lote = cur.fetchone()
-        if not lote:
-            raise HTTPException(status_code=404, detail="Lote no encontrado")
 
         cur.execute("""
             SELECT fecha, temp_max_c, temp_min_c, precipitacion_mm, radiacion_solar_mj
@@ -745,7 +1124,11 @@ def obtener_series_lote(lote_id: int, dias: int = Query(90, ge=7, le=365)):
         conn.close()
 
 @app.get("/api/lotes/{lote_id}/pronostico")
-def obtener_pronostico_lote(lote_id: int, dias: int = Query(7, ge=1, le=14)):
+def obtener_pronostico_lote(
+    lote_id: int,
+    dias: int = Query(7, ge=1, le=14),
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
     """
     Obtiene el pronóstico agroclimático a 7 días desde Open-Meteo (sin API key)
     usando el centroide geográfico del lote en PostGIS.
@@ -753,6 +1136,7 @@ def obtener_pronostico_lote(lote_id: int, dias: int = Query(7, ge=1, le=14)):
     conn = get_db_connection()
     cur = conn.cursor()
     try:
+        auth.verificar_acceso_lote(cur, lote_id, user)
         cur.execute("""
             SELECT
                 id,
@@ -763,8 +1147,6 @@ def obtener_pronostico_lote(lote_id: int, dias: int = Query(7, ge=1, le=14)):
             WHERE id = %s;
         """, (lote_id,))
         lote = cur.fetchone()
-        if not lote:
-            raise HTTPException(status_code=404, detail="Lote no encontrado")
     finally:
         cur.close()
         conn.close()
@@ -824,14 +1206,18 @@ def obtener_pronostico_lote(lote_id: int, dias: int = Query(7, ge=1, le=14)):
     except HTTPException:
         raise
     except Exception as e:
+        logger.warning("Open-Meteo no respondió para el lote %s: %s", lote_id, e)
         raise HTTPException(
             status_code=502,
-            detail=f"No se pudo obtener el pronóstico desde Open-Meteo: {str(e)}",
-        )
+            detail="No se pudo obtener el pronóstico desde Open-Meteo.",
+        ) from e
 
 @app.get("/api/alertas")
-def obtener_alertas(estado: Optional[str] = Query(None, description="Filtrar por PENDIENTE, EN_REVISION o RESUELTA")):
-    """Devuelve el feed de alertas generadas por IA para el panel de triage."""
+def obtener_alertas(
+    estado: Optional[str] = Query(None, description="Filtrar por PENDIENTE, EN_REVISION o RESUELTA"),
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
+    """Devuelve el feed de alertas generadas por IA aislado por cliente si rol == CLIENTE."""
     conn = get_db_connection()
     cur = conn.cursor()
     try:
@@ -853,10 +1239,16 @@ def obtener_alertas(estado: Optional[str] = Query(None, description="Filtrar por
             JOIN lotes l ON a.lote_id = l.id
             JOIN clientes c ON l.cliente_id = c.id
         """
-        params = []
+        condiciones: list[str] = []
+        params: list[Any] = []
+        if user["rol"] == "CLIENTE":
+            condiciones.append("l.cliente_id = %s")
+            params.append(user.get("cliente_id"))
         if estado:
-            query += " WHERE a.estado = %s"
+            condiciones.append("a.estado = %s")
             params.append(estado.upper())
+        if condiciones:
+            query += " WHERE " + " AND ".join(condiciones)
 
         query += " ORDER BY a.fecha_deteccion DESC;"
         cur.execute(query, params)
@@ -866,8 +1258,12 @@ def obtener_alertas(estado: Optional[str] = Query(None, description="Filtrar por
         conn.close()
 
 @app.patch("/api/alertas/{alerta_id}")
-def actualizar_estado_alerta(alerta_id: int, body: EstadoAlertaUpdate):
-    """Permite al equipo agronómico marcar una alerta como EN_REVISION o RESUELTA."""
+def actualizar_estado_alerta(
+    alerta_id: int,
+    body: EstadoAlertaUpdate,
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
+    """Permite marcar una alerta como EN_REVISION o RESUELTA (validando pertenencia del cliente)."""
     estado_nuevo = body.estado.upper()
     if estado_nuevo not in ("PENDIENTE", "EN_REVISION", "RESUELTA"):
         raise HTTPException(status_code=400, detail="Estado inválido. Use PENDIENTE, EN_REVISION o RESUELTA.")
@@ -875,6 +1271,21 @@ def actualizar_estado_alerta(alerta_id: int, body: EstadoAlertaUpdate):
     conn = get_db_connection()
     cur = conn.cursor()
     try:
+        cur.execute(
+            """
+            SELECT a.id, a.lote_id, l.cliente_id
+            FROM alertas_ia a
+            JOIN lotes l ON a.lote_id = l.id
+            WHERE a.id = %s;
+            """,
+            (alerta_id,),
+        )
+        alerta = cur.fetchone()
+        if not alerta:
+            raise HTTPException(status_code=404, detail="Alerta no encontrada")
+        if user["rol"] == "CLIENTE" and alerta["cliente_id"] != user.get("cliente_id"):
+            raise HTTPException(status_code=403, detail="No tienes permiso sobre esta alerta.")
+
         cur.execute("""
             UPDATE alertas_ia
             SET estado = %s
@@ -882,8 +1293,6 @@ def actualizar_estado_alerta(alerta_id: int, body: EstadoAlertaUpdate):
             RETURNING id, lote_id, estado;
         """, (estado_nuevo, alerta_id))
         actualizada = cur.fetchone()
-        if not actualizada:
-            raise HTTPException(status_code=404, detail="Alerta no encontrada")
         conn.commit()
         return actualizada
     finally:
@@ -894,37 +1303,37 @@ class SuscripcionTelegram(BaseModel):
     chat_id: str
 
 @app.post("/api/suscribir-telegram")
-def suscribir_telegram(data: SuscripcionTelegram):
+def suscribir_telegram(
+    data: SuscripcionTelegram,
+    user: Dict[str, Any] = Depends(auth.get_current_user),
+):
     chat_id = data.chat_id.strip()
     if not chat_id:
         raise HTTPException(status_code=400, detail="El chat_id de Telegram es obligatorio")
 
     token = os.getenv("TELEGRAM_BOT_TOKEN")
 
-    # 1. Guardar en Supabase (crea la tabla si no existe e ignora duplicados)
+    # 1. Guardar en Supabase. Un CLIENTE queda asociado a su establecimiento y solo
+    #    recibe esas alertas; un ASESOR (NULL) recibe las de toda la cartera.
+    if user["rol"] == "CLIENTE" and user.get("cliente_id") is None:
+        raise HTTPException(status_code=403, detail="Usuario sin establecimiento asignado.")
+    cliente_id = user["cliente_id"] if user["rol"] == "CLIENTE" else None
     conn = get_db_connection()
     cur = conn.cursor()
     try:
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS suscriptores_telegram (
-                id SERIAL PRIMARY KEY,
-                chat_id TEXT UNIQUE NOT NULL,
-                activo BOOLEAN DEFAULT TRUE,
-                created_at TIMESTAMPTZ DEFAULT NOW()
-            );
-        """)
         cur.execute(
             """
-            INSERT INTO suscriptores_telegram (chat_id, activo)
-            VALUES (%s, TRUE)
-            ON CONFLICT (chat_id) DO UPDATE SET activo = TRUE;
+            INSERT INTO suscriptores_telegram (chat_id, activo, cliente_id)
+            VALUES (%s, TRUE, %s)
+            ON CONFLICT (chat_id) DO UPDATE SET activo = TRUE, cliente_id = EXCLUDED.cliente_id;
             """,
-            (chat_id,),
+            (chat_id, cliente_id),
         )
         conn.commit()
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Error guardando suscripción: {str(e)}")
+        logger.exception("Error guardando suscripción de Telegram")
+        raise HTTPException(status_code=500, detail="Error guardando suscripción.") from e
     finally:
         cur.close()
         conn.close()
@@ -948,7 +1357,9 @@ def suscribir_telegram(data: SuscripcionTelegram):
             if not telegram_enviado:
                 detalle_telegram = res.text
         except Exception as e:
-            detalle_telegram = str(e)
+            # El texto del error incluye la URL con el token del bot: no se devuelve ni se registra.
+            logger.warning("No se pudo contactar a Telegram (%s).", type(e).__name__)
+            detalle_telegram = "No se pudo contactar a Telegram."
 
     return {
         "status": "ok",
@@ -966,7 +1377,10 @@ class ChatLoteRequest(BaseModel):
 MODELOS_CHAT = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 
 @app.post("/api/chat-lote")
-def chat_lote(req: ChatLoteRequest):
+def chat_lote(
+    req: ChatLoteRequest,
+    _user: Dict[str, Any] = Depends(auth.get_current_user),
+):
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         raise HTTPException(status_code=500, detail="GEMINI_API_KEY no configurada")
@@ -1003,7 +1417,7 @@ Pregunta del usuario:
             )
             return {"respuesta": response.text}
         except Exception as e:
-            print(f"Fallo con {modelo}: {e}")
+            logger.warning("Falló el modelo %s en el chat del lote: %s", modelo, e)
             continue
 
     raise HTTPException(

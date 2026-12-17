@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Sparkles, Send } from "lucide-react";
 import type { RecorridaCampo } from "@/components/RecorridaModal";
+import { authFetch } from "@/lib/auth";
 
 export interface DatoCombinadoLote {
   fecha: string;
@@ -50,7 +51,7 @@ export default function ChatLote({
     setCargando(true);
 
     try {
-      const res = await fetch(`${API_URL}/api/chat-lote`, {
+      const res = await authFetch(`${API_URL}/api/chat-lote`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

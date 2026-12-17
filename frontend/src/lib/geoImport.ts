@@ -1,3 +1,5 @@
+import { authFetch } from "@/lib/auth";
+
 export interface GeoJsonPolygon {
   type: "Polygon";
   coordinates: number[][][];
@@ -243,7 +245,7 @@ export async function parsearArchivoPoligonos(
   if (nombre.endsWith(".kmz")) {
     const buffer = await file.arrayBuffer();
     const base64 = arrayBufferToBase64(buffer);
-    const res = await fetch(`${apiUrl}/api/lotes/parsear-archivo`, {
+    const res = await authFetch(`${apiUrl}/api/lotes/parsear-archivo`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

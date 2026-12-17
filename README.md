@@ -1,94 +1,159 @@
 # 🌱 AgroLens AI
 
-Plataforma full-stack de monitoreo agrícola inteligente que integra imágenes satelitales (**Sentinel-2** vía Google Earth Engine), datos agroclimáticos (**NASA POWER**) y detección de anomalías con **Machine Learning e Inteligencia Artificial** para generar alertas tempranas y diagnósticos agronómicos interactivos.
+**English** | [Español](README.es.md)
+
+Full-stack crop monitoring platform that combines satellite imagery (**Sentinel-2** through Google Earth Engine), agroclimatic data (**NASA POWER**) and **machine learning** to detect anomalies early and deliver agronomic diagnoses.
 
 [![Next.js](https://img.shields.io/badge/Frontend-Next.js%2016-black?logo=next.js)](https://nextjs.org/)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![PostgreSQL](https://img.shields.io/badge/Database-Supabase%20%2F%20PostGIS-336791?logo=postgresql&logoColor=white)](https://supabase.com/)
-[![Google Earth Engine](https://img.shields.io/badge/Satelital-Sentinel--2%20%2F%20GEE-4285F4?logo=google&logoColor=white)](https://earthengine.google.com/)
+[![Google Earth Engine](https://img.shields.io/badge/Satellite-Sentinel--2%20%2F%20GEE-4285F4?logo=google&logoColor=white)](https://earthengine.google.com/)
 [![Gemini](https://img.shields.io/badge/AI-Google%20Gemini%20API-8E75C2?logo=google-gemini&logoColor=white)](https://ai.google.dev/)
+[![Azure](https://img.shields.io/badge/Monitoring-Azure%20Application%20Insights-0078D4)](https://learn.microsoft.com/azure/azure-monitor/app/app-insights-overview)
 [![Render](https://img.shields.io/badge/Deploy-Render-46E3B7?logo=render&logoColor=white)](https://render.com/)
 [![Vercel](https://img.shields.io/badge/Deploy-Vercel-black?logo=vercel&logoColor=white)](https://vercel.com/)
 
 ---
 
-## 🔗 Enlaces del Proyecto
+## 🔗 Project Links
 
-- **Demo en vivo (Frontend):** [https://agrolens-ai-ochre.vercel.app/](https://agrolens-ai-ochre.vercel.app/)
-- **API en producción (Backend):** [https://agrolens-ai-bs39.onrender.com](https://agrolens-ai-bs39.onrender.com)
-- **Documentación interactiva de la API:** [https://agrolens-ai-bs39.onrender.com/docs](https://agrolens-ai-bs39.onrender.com/docs)
+- **Live demo (frontend):** [https://agrolens-ai-ochre.vercel.app/](https://agrolens-ai-ochre.vercel.app/)
+- **API (backend):** [https://agrolens-ai-bs39.onrender.com](https://agrolens-ai-bs39.onrender.com)
+- **Interactive API docs:** [https://agrolens-ai-bs39.onrender.com/docs](https://agrolens-ai-bs39.onrender.com/docs)
 
 ---
 
-## 📐 Arquitectura del Sistema
+## 📐 Architecture
 
 ```mermaid
 flowchart LR
-    A["🛰️ Sentinel-2 (GEE) & NASA POWER"] -->|ETL diario - GitHub Actions| B[("🗄️ Supabase (PostgreSQL + PostGIS)")]
-    B -->|Isolation Forest + Gemini AI| B
-    B --> C["⚡ Backend (FastAPI en Render)"]
-    C -->|REST API + GeoJSON| D["💻 Dashboard (Next.js en Vercel)"]
+    A["🛰️ Sentinel-2 (GEE) & NASA POWER"] -->|"Daily ETL, GitHub Actions"| B[("🗄️ Supabase (PostgreSQL + PostGIS)")]
+    B -->|"Isolation Forest + Gemini"| B
+    B --> C["⚡ FastAPI (Render)"]
+    C -->|"REST + GeoJSON"| D["💻 Dashboard (Next.js, Vercel)"]
+    B -.-> E["☁️ FastAPI (Azure App Service)"]
+    E -.->|"Requests and logs"| F["📈 Application Insights"]
+    F -.->|"Failure alerts"| G["✉️ Email"]
 ```
 
-### Componentes Clave
-
-1. **Ingesta automatizada (GitHub Actions):**  
-   Pipeline programado (cron diario a las 09:00 UTC) que extrae índices de vegetación e hídricos (**NDVI**, **NDWI**) desde Google Earth Engine y variables agroclimáticas (temperaturas, precipitaciones, radiación solar) desde la API de NASA POWER.
-2. **Detección de anomalías y Diagnóstico con IA:**  
-   Un modelo no supervisado (**Isolation Forest**) analiza desviaciones en la evolución de los índices de cada lote en relación con las condiciones climáticas. Si se detecta una anomalía significativa, la **API de Google Gemini** genera un diagnóstico técnico agronómico claro, contextualizado y accionable.
-3. **API REST Geoespacial (FastAPI en Render):**  
-   Servicio backend que procesa y sirve los polígonos de las parcelas en formato **GeoJSON**, provee series temporales consolidadas y gestiona el ciclo de vida de las alertas mediante endpoints REST.
-4. **Dashboard Interactivo (Next.js en Vercel):**  
-   Interfaz moderna con soporte para mapas interactivos (**Leaflet** / **React-Leaflet**), gráficos de evolución temporal (**Recharts**) y una consola de triage para que los ingenieros agrónomos gestionen el estado de las alertas en tiempo real.
+1. **Automated ingestion:** a GitHub Actions workflow runs every day at 09:00 UTC. It extracts vegetation and water indices (**NDVI**, **NDWI**) from Google Earth Engine, and temperature, rainfall and solar radiation from NASA POWER.
+2. **Anomaly detection and diagnosis:** an unsupervised **Isolation Forest** model looks for unusual changes in each field. When it finds one, the **Gemini API** writes an agronomic diagnosis and subscribers are notified on **Telegram**.
+3. **Geospatial REST API:** serves field polygons as **GeoJSON**, provides time series and manages alerts, field visits and users.
+4. **Interactive dashboard:** maps, time series charts and an alert triage console for agronomists.
 
 ---
 
-## 🛠️ Stack Tecnológico
+## 📈 Azure Deployment and Monitoring
 
-| Capa | Tecnologías |
+A practice copy of the API runs on **Azure App Service**, instrumented with **Application Insights**. It is used to rehearse production support end to end:
+
+- **Monitoring:** requests, errors and logs are queried with **KQL**.
+- **Alerting:** an Azure Monitor rule sends an email after more than 3 failed requests in 5 minutes.
+- **Health check:** `GET /health` verifies both the API and the database, and returns `503` when the database is unavailable.
+- **Incident practice:** a database outage was simulated, diagnosed with KQL, resolved and documented.
+
+```kusto
+requests
+| where timestamp > ago(1h)
+| where success == false
+| summarize errores = count() by name, resultCode
+| order by errores desc
+```
+
+📄 [Simulated incident report](docs/INCIDENTE_2026-12-16_base_de_datos.md) · [Azure deployment guide](docs/GUIA_AZURE.md) (both in Spanish)
+
+---
+
+## 🔐 Access and Security
+
+Sign-in is required. There are two roles: **Asesor** (advisor), with access to the whole portfolio, and **Cliente** (client), limited to their own farm.
+
+- Passwords are stored hashed, and sessions use signed tokens that expire.
+- Disabled users lose access within one minute.
+- Repeated failed sign-ins are temporarily blocked.
+- Secrets are read from environment variables and excluded from telemetry.
+
+---
+
+## 🛠️ Tech Stack
+
+| Layer | Technologies |
 |---|---|
 | **Frontend** | [Next.js 16](https://nextjs.org/) (App Router), [React 19](https://react.dev/), [TypeScript](https://www.typescriptlang.org/), [Tailwind CSS v4](https://tailwindcss.com/), [React-Leaflet](https://react-leaflet.js.org/), [Recharts](https://recharts.org/), [Lucide React](https://lucide.dev/) |
 | **Backend** | [Python 3.13](https://www.python.org/), [FastAPI](https://fastapi.tiangolo.com/), [Uvicorn](https://www.uvicorn.org/), [Psycopg2](https://www.psycopg.org/), [Pydantic](https://docs.pydantic.dev/) |
-| **Base de Datos** | [PostgreSQL](https://www.postgresql.org/) con extensión geoespacial [PostGIS](https://postgis.net/) alojado en [Supabase](https://supabase.com/) |
-| **Data & Machine Learning** | [Google Earth Engine](https://earthengine.google.com/), [NASA POWER API](https://power.larc.nasa.gov/), [Pandas](https://pandas.pydata.org/), [Scikit-Learn](https://scikit-learn.org/), [Google Gemini API](https://ai.google.dev/) (`google-genai`) |
-| **DevOps & CI/CD** | [GitHub Actions](https://github.com/features/actions) (ejecución diaria automatizada), [Render](https://render.com/) (Web Service Backend), [Vercel](https://vercel.com/) (Hosting Frontend) |
+| **Database** | [PostgreSQL](https://www.postgresql.org/) with [PostGIS](https://postgis.net/) on [Supabase](https://supabase.com/) |
+| **Data & ML** | [Google Earth Engine](https://earthengine.google.com/), [NASA POWER API](https://power.larc.nasa.gov/), [Pandas](https://pandas.pydata.org/), [Scikit-Learn](https://scikit-learn.org/), [Google Gemini API](https://ai.google.dev/) |
+| **Cloud & Monitoring** | Azure App Service, Application Insights, Azure Monitor, KQL, [Render](https://render.com/), [Vercel](https://vercel.com/) |
+| **Automation** | [GitHub Actions](https://github.com/features/actions) |
 
 ---
 
-## 📁 Estructura del Proyecto
+## 🚀 Running Locally
+
+Requires Python 3.13, Node.js and a PostgreSQL database with PostGIS. Create it with `database/schema.sql`.
+
+Copy `.env.example` to `.env` and fill in at least `DATABASE_URL`, `JWT_SECRET`, `ADMIN_DEFAULT_EMAIL` and `ADMIN_DEFAULT_PASSWORD`.
+
+```bash
+# API: http://localhost:8000
+cd backend
+pip install -r requirements.txt
+python -m uvicorn main:app --reload
+
+# Dashboard: http://localhost:3000 (in another terminal)
+cd frontend
+npm install
+NEXT_PUBLIC_API_URL=http://localhost:8000 npm run dev
+```
+
+---
+
+## 📁 Project Structure
 
 ```text
 agrolens-ai/
 ├── .github/workflows/
-│   └── daily_etl.yml          # Workflow de GitHub Actions (ETL diario + Detector de alertas)
+│   └── daily_etl.yml          # Daily ETL and alert detection
 ├── backend/
-│   ├── main.py                # Endpoints FastAPI (GeoJSON, series temporales, alertas)
-│   └── requirements.txt       # Dependencias livianas para despliegue en Render
+│   ├── main.py                # API endpoints
+│   ├── auth.py                # Sign-in, roles and sessions
+│   ├── db.py                  # Database connection
+│   ├── agro_services.py       # KML/GeoJSON import and NASA POWER
+│   ├── telemetria.py          # Logging and Application Insights
+│   └── requirements.txt       # API dependencies
 ├── database/
-│   ├── schema.sql             # DDL: tablas PostGIS, clientes, lotes, clima, índices y alertas
-│   └── seed_lotes.sql         # Datos iniciales de parcelas de prueba
-├── frontend/
-│   ├── src/
-│   │   ├── app/               # Páginas, layout y estilos globales de Next.js
-│   │   └── components/        # Componentes reutilizables (Mapa, Gráficos, Alertas)
-│   ├── package.json           # Scripts y dependencias de Node.js
-│   └── tsconfig.json          # Configuración de TypeScript
+│   ├── schema.sql             # Tables, PostGIS and indexes
+│   └── seed_lotes.sql         # Sample fields
+├── docs/                      # Azure guide and incident report
+├── frontend/src/
+│   ├── app/                   # Pages, layout and styles
+│   ├── components/            # Map, charts, alerts and users
+│   └── lib/                   # Session, economics and geo utilities
 ├── pipelines/
-│   ├── etl_ingesta_agro.py    # Ingesta satelital (Sentinel-2 GEE) y climática (NASA POWER)
-│   └── ia_detector_alertas.py # Algoritmo Isolation Forest + Diagnóstico agronómico con Gemini
-├── requirements.txt           # Dependencias para ejecución de pipelines locales/CI
-└── README.md                  # Documentación del proyecto
+│   ├── etl_ingesta_agro.py    # Satellite and climate ingestion
+│   └── ia_detector_alertas.py # Isolation Forest, Gemini and Telegram
+├── .env.example               # Required environment variables
+└── requirements.txt           # Pipeline dependencies
 ```
 
 ---
 
-## 🔌 Endpoints de la API
+## 🔌 Main API Endpoints
 
-| Método | Endpoint | Descripción |
+| Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/` | Health check del servicio |
-| `GET` | `/api/lotes` | FeatureCollection GeoJSON con lotes, último NDVI/NDWI y severidad activa |
-| `GET` | `/api/lotes/{lote_id}/series?dias=60` | Series temporales climáticas y satelitales del lote solicitado |
-| `GET` | `/api/alertas?estado={estado}` | Listado de alertas generadas por IA (filtro: `PENDIENTE`, `EN_REVISION`, `RESUELTA`) |
-| `PATCH` | `/api/alertas/{alerta_id}` | Actualización del estado de gestión de una alerta agronómica |
+| `GET` | `/health` | API and database health check |
+| `POST` | `/api/auth/login` | Sign in |
+| `GET` | `/api/lotes` | Fields as GeoJSON, with latest NDVI/NDWI and active severity |
+| `POST` | `/api/lotes` | Create a field |
+| `PATCH · DELETE` | `/api/lotes/{lote_id}` | Edit or delete a field |
+| `POST` | `/api/lotes/parsear-archivo` | Read a field from a KML, KMZ or GeoJSON file |
+| `GET` | `/api/lotes/{lote_id}/series?dias=60` | Climate and satellite time series |
+| `GET` | `/api/lotes/{lote_id}/pronostico` | Weather forecast for the field |
+| `GET` | `/api/alertas?estado={estado}` | AI-generated alerts (`PENDIENTE`, `EN_REVISION`, `RESUELTA`) |
+| `PATCH` | `/api/alertas/{alerta_id}` | Update the status of an alert |
+| `GET · POST` | `/api/recorridas` | Field visit log |
+| `POST` | `/api/chat-lote` | Ask the AI about a field |
+| `POST` | `/api/suscribir-telegram` | Subscribe to Telegram alerts |
 
+Except for `/`, `/health` and sign-in, every endpoint requires a token. The full list is in the interactive docs.
