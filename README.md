@@ -60,7 +60,7 @@ requests
 | order by errores desc
 ```
 
-📄 [Simulated incident report](docs/INCIDENTE_2026-12-16_base_de_datos.md) · [Azure deployment guide](docs/GUIA_AZURE.md) (both in Spanish)
+📄 [Simulated incident report](docs/INCIDENT_2026-12-16_database.md) · [Azure deployment guide](docs/GUIA_AZURE.md) (in Spanish)
 
 ---
 

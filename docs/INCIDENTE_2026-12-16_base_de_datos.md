@@ -1,5 +1,7 @@
 # Informe de incidente simulado: API sin conexión a la base de datos
 
+[English](INCIDENT_2026-12-16_database.md) | **Español**
+
 > Simulación realizada como práctica en un entorno propio. La versión publicada en Render no se modificó.
 
 | Dato | Detalle |
