@@ -18,6 +18,9 @@ Plataforma full-stack de monitoreo agrícola que combina imágenes satelitales (
 ## 🔗 Enlaces del Proyecto
 
 - **Demo en vivo (frontend):** [https://agrolens-ai-ochre.vercel.app/](https://agrolens-ai-ochre.vercel.app/)
+  - **Email:** `demo@agrolens.local`
+  - **Contraseña:** `DemoAgrolens`
+  - El usuario demo tiene perfil Cliente y solo ve un establecimiento de ejemplo.
 - **API (backend):** [https://agrolens-ai-bs39.onrender.com](https://agrolens-ai-bs39.onrender.com)
 - **Documentación interactiva de la API:** [https://agrolens-ai-bs39.onrender.com/docs](https://agrolens-ai-bs39.onrender.com/docs)
 

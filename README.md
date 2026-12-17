@@ -18,6 +18,9 @@ Full-stack crop monitoring platform that combines satellite imagery (**Sentinel-
 ## 🔗 Project Links
 
 - **Live demo (frontend):** [https://agrolens-ai-ochre.vercel.app/](https://agrolens-ai-ochre.vercel.app/)
+  - **Email:** `demo@agrolens.local`
+  - **Password:** `DemoAgrolens`
+  - The demo user has the Cliente (client) role and only sees a sample farm.
 - **API (backend):** [https://agrolens-ai-bs39.onrender.com](https://agrolens-ai-bs39.onrender.com)
 - **Interactive API docs:** [https://agrolens-ai-bs39.onrender.com/docs](https://agrolens-ai-bs39.onrender.com/docs)
 
