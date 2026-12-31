@@ -232,6 +232,19 @@ def estado_servicio():
         conn.close()
 
 
+def _actualizar_hash(conn, cur, user: Dict[str, Any], password: str) -> None:
+    """Guarda la contraseña con las iteraciones actuales. Si falla, el ingreso sigue igual."""
+    try:
+        cur.execute(
+            "UPDATE usuarios SET password_hash = %s WHERE id = %s AND password_hash = %s;",
+            (auth.hash_password(password), user["id"], user["password_hash"]),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        logger.exception("No se pudo actualizar el hash de la contraseña")
+
+
 @app.post("/api/auth/login")
 def login(req: LoginRequest):
     """Autentica un usuario por email/contraseña y devuelve un token JWT."""
@@ -266,6 +279,8 @@ def login(req: LoginRequest):
 
         auth.limpiar_intentos(email)
         auth.evento_seguridad("login_exitoso", nivel=logging.INFO, usuario=user)
+        if auth.necesita_actualizar_hash(user["password_hash"]):
+            _actualizar_hash(conn, cur, user, req.password)
         token = auth.create_access_token(user)
         return {
             "access_token": token,
@@ -335,7 +350,7 @@ def listar_usuarios(_asesor: Dict[str, Any] = Depends(auth.require_asesor)):
 @app.post("/api/auth/usuarios", status_code=201)
 def crear_usuario(
     req: UsuarioCreateRequest,
-    _asesor: Dict[str, Any] = Depends(auth.require_asesor),
+    asesor: Dict[str, Any] = Depends(auth.require_asesor),
 ):
     """Crea un usuario ASESOR o CLIENTE vinculado a un establecimiento (solo Asesor)."""
     email = req.email.strip().lower()
@@ -352,6 +367,7 @@ def crear_usuario(
         )
 
     try:
+        auth.validar_password_nueva(req.password)
         pwd_hash = auth.hash_password(req.password)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -375,6 +391,7 @@ def crear_usuario(
         )
         creado = cur.fetchone()
         conn.commit()
+        auth.evento_seguridad("usuario_creado", usuario=asesor, objetivo_id=creado["id"], motivo=f"rol {rol}")
         return creado
     except HTTPException:
         conn.rollback()
@@ -389,6 +406,22 @@ def crear_usuario(
     finally:
         cur.close()
         conn.close()
+
+
+def _registrar_cambios_usuario(asesor: Dict[str, Any], antes: Dict[str, Any], despues: Dict[str, Any],
+                               cambio_password: bool) -> None:
+    """Deja un evento de seguridad por cada cambio que afecta los permisos o el ingreso de un usuario."""
+    eventos = []
+    if despues["rol"] != antes["rol"]:
+        eventos.append(("usuario_rol_cambiado", f"{antes['rol']} a {despues['rol']}"))
+    if despues["cliente_id"] != antes["cliente_id"]:
+        eventos.append(("usuario_cliente_cambiado", f"{antes['cliente_id']} a {despues['cliente_id']}"))
+    if despues["activo"] != antes["activo"]:
+        eventos.append(("usuario_habilitado" if despues["activo"] else "usuario_deshabilitado", ""))
+    if cambio_password:
+        eventos.append(("usuario_password_cambiada", ""))
+    for evento, motivo in eventos:
+        auth.evento_seguridad(evento, usuario=asesor, objetivo_id=antes["id"], motivo=motivo)
 
 
 @app.patch("/api/auth/usuarios/{usuario_id}")
@@ -435,6 +468,7 @@ def actualizar_usuario(
         pwd_hash = actual["password_hash"]
         if body.password is not None and body.password.strip():
             try:
+                auth.validar_password_nueva(body.password)
                 pwd_hash = auth.hash_password(body.password)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -451,6 +485,7 @@ def actualizar_usuario(
         actualizado = cur.fetchone()
         conn.commit()
         auth.olvidar_usuario(usuario_id)
+        _registrar_cambios_usuario(asesor, actual, actualizado, pwd_hash != actual["password_hash"])
         return actualizado
     except HTTPException:
         conn.rollback()

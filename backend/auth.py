@@ -15,7 +15,12 @@ from typing import Any, Dict, Optional
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-PBKDF2_ITERATIONS = 200_000
+# Mínimo que recomienda OWASP para PBKDF2 con SHA-256. Las contraseñas guardadas con menos
+# iteraciones siguen funcionando y se actualizan en el siguiente inicio de sesión.
+PBKDF2_ITERATIONS = 600_000
+
+# Largo mínimo de las contraseñas nuevas. No afecta a las que ya existen.
+PASSWORD_MINIMO = 12
 
 
 def _entero_env(nombre: str, por_defecto: int, minimo: int, maximo: int) -> int:
@@ -110,9 +115,11 @@ def ocultar_email(email: Optional[str]) -> str:
 
 
 def evento_seguridad(evento: str, nivel: int = logging.WARNING, email: Optional[str] = None,
-                     usuario: Optional[Dict[str, Any]] = None, motivo: str = "") -> None:
+                     usuario: Optional[Dict[str, Any]] = None, motivo: str = "",
+                     objetivo_id: Optional[int] = None) -> None:
     """Registra un evento de seguridad con campos fijos, que en Azure llegan como customDimensions.
 
+    usuario es quien hace la acción y objetivo_id, el usuario que la recibe.
     Nunca incluye contraseñas, tokens ni el email en claro.
     """
     datos = {
@@ -123,6 +130,7 @@ def evento_seguridad(evento: str, nivel: int = logging.WARNING, email: Optional[
         "email_hash": ocultar_email(email or (usuario or {}).get("email")),
         "usuario_id": str((usuario or {}).get("id") or ""),
         "rol": str((usuario or {}).get("rol") or ""),
+        "objetivo_id": str(objetivo_id or ""),
     }
     logger_seguridad.log(nivel, "evento_seguridad %s", evento, extra=datos)
 
@@ -136,10 +144,16 @@ def _b64url_decode(encoded: str) -> bytes:
     return base64.urlsafe_b64decode(encoded + padding)
 
 
+def validar_password_nueva(password: str) -> None:
+    """Reglas para las contraseñas nuevas. Las existentes no se vuelven a evaluar."""
+    if not password or len(password.strip()) < PASSWORD_MINIMO:
+        raise ValueError(f"La contraseña debe tener al menos {PASSWORD_MINIMO} caracteres.")
+    if password == PASSWORD_PUBLICA_ANTERIOR:
+        raise ValueError("Esa contraseña es pública. Elegí otra.")
+
+
 def hash_password(password: str) -> str:
     """Genera un hash PBKDF2-SHA256 con salt aleatorio."""
-    if not password or len(password) < 6:
-        raise ValueError("La contraseña debe tener al menos 6 caracteres.")
     salt = secrets.token_hex(16)
     dk = hashlib.pbkdf2_hmac(
         "sha256",
@@ -166,6 +180,19 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return hmac.compare_digest(dk.hex(), hex_hash)
     except Exception:
         return False
+
+
+def _iteraciones(stored_hash: str) -> int:
+    try:
+        algo, iteraciones, _ = stored_hash.split("$", 2)
+        return int(iteraciones) if algo == "pbkdf2_sha256" else 0
+    except (AttributeError, ValueError):
+        return 0
+
+
+def necesita_actualizar_hash(stored_hash: str) -> bool:
+    """True si la contraseña se guardó con menos iteraciones que las actuales."""
+    return 0 < _iteraciones(stored_hash) < PBKDF2_ITERATIONS
 
 
 def _intentos_recientes(email: str, ahora: float) -> list:
@@ -212,7 +239,13 @@ def limpiar_intentos(email: str) -> None:
 
 def credenciales_validas(password: str, stored_hash: Optional[str]) -> bool:
     """Compara la contraseña tardando lo mismo exista o no el usuario."""
-    valido = verify_password(password, stored_hash or _HASH_SIN_USUARIO)
+    guardado = stored_hash or _HASH_SIN_USUARIO
+    valido = verify_password(password, guardado)
+    faltantes = PBKDF2_ITERATIONS - _iteraciones(guardado)
+    if 0 < faltantes < PBKDF2_ITERATIONS:
+        # Un hash viejo se calcula más rápido: se completa el trabajo para que el tiempo de
+        # respuesta no revele qué cuentas existen.
+        hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), b"relleno", faltantes)
     return bool(stored_hash) and valido and password != PASSWORD_PUBLICA_ANTERIOR
 
 
@@ -378,6 +411,12 @@ def seed_default_admin_if_empty(cur: Any) -> None:
     if password == PASSWORD_PUBLICA_ANTERIOR:
         logger.error("ADMIN_DEFAULT_PASSWORD usa una contraseña pública. Configura otra.")
         password = ""  # nosec B105: se descarta la contraseña pública
+    if password:
+        try:
+            validar_password_nueva(password)
+        except ValueError as exc:
+            logger.error("ADMIN_DEFAULT_PASSWORD no se usa. %s", exc)
+            password = ""  # nosec B105: se descarta una contraseña débil
 
     cur.execute("SELECT COUNT(*) AS total FROM usuarios;")
     if int(cur.fetchone()["total"]) == 0:

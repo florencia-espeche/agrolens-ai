@@ -3,6 +3,7 @@
 No necesitan base de datos ni claves: la conexión y el usuario se reemplazan por dobles de prueba.
 """
 
+import hashlib
 import importlib
 import logging
 import time
@@ -44,6 +45,9 @@ class ConexionFalsa:
         return self._cursor
 
     def commit(self):
+        pass
+
+    def rollback(self):
         pass
 
     def close(self):
@@ -324,3 +328,119 @@ def test_no_crea_admin_con_una_referencia_sin_resolver(monkeypatch):
     cursor = CursorFalso(fila={"total": 0})
     auth.seed_default_admin_if_empty(cursor)
     assert not any("INSERT INTO usuarios" in consulta for consulta, _ in cursor.consultas)
+
+
+# ------------------------------------------------------------------ contraseñas
+
+def _hash_viejo(password, iteraciones=200_000):
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), b"salt", iteraciones)
+    return f"pbkdf2_sha256${iteraciones}$salt${dk.hex()}"
+
+
+@pytest.mark.parametrize("password", ["", "corta123", "once-letras", " " * 20, auth.PASSWORD_PUBLICA_ANTERIOR])
+def test_password_nueva_debil_es_rechazada(password):
+    with pytest.raises(ValueError):
+        auth.validar_password_nueva(password)
+
+
+def test_password_nueva_usa_las_iteraciones_actuales():
+    guardado = auth.hash_password("una-clave-bien-larga")
+    assert guardado.startswith("pbkdf2_sha256$600000$")
+    assert auth.verify_password("una-clave-bien-larga", guardado)
+    assert not auth.necesita_actualizar_hash(guardado)
+
+
+def test_ingreso_con_hash_viejo_funciona_y_lo_actualiza(cliente, monkeypatch):
+    # La contraseña existente es más corta que el mínimo nuevo: igual tiene que poder ingresar.
+    fila = usuario(password_hash=_hash_viejo("clave7"), activo=True, cliente_nombre="Campo")
+    cursor = CursorFalso(fila=fila)
+    monkeypatch.setattr(main, "get_db_connection", lambda: ConexionFalsa(cursor))
+    respuesta = cliente.post("/api/auth/login", json={"email": fila["email"], "password": "clave7"})
+    assert respuesta.status_code == 200
+    parametros = next(p for consulta, p in cursor.consultas if "UPDATE usuarios SET password_hash" in consulta)
+    assert parametros[0].startswith("pbkdf2_sha256$600000$") and auth.verify_password("clave7", parametros[0])
+    assert parametros[1:] == (fila["id"], fila["password_hash"])
+
+
+def test_ingreso_fallido_no_actualiza_el_hash(cliente, monkeypatch):
+    cursor = CursorFalso(fila=usuario(password_hash=_hash_viejo("clave7"), activo=True, cliente_nombre=None))
+    monkeypatch.setattr(main, "get_db_connection", lambda: ConexionFalsa(cursor))
+    assert cliente.post("/api/auth/login", json={"email": "a@b.com", "password": "otra"}).status_code == 401
+    assert not any("UPDATE" in consulta for consulta, _ in cursor.consultas)
+
+
+def test_admin_inicial_con_password_corta_no_se_crea_ni_rompe_el_arranque(monkeypatch):
+    monkeypatch.setenv("ADMIN_DEFAULT_PASSWORD", "corta123")
+    cursor = CursorFalso(fila={"total": 0})
+    auth.seed_default_admin_if_empty(cursor)
+    assert not any("INSERT INTO usuarios" in consulta for consulta, _ in cursor.consultas)
+
+
+# ------------------------------------------------------------------ cambios de usuarios
+
+def _asesor():
+    return usuario(id=1, email="asesor@ejemplo.com", rol="ASESOR", cliente_id=None)
+
+
+def _eventos(caplog):
+    return {r.evento: r for r in caplog.records if hasattr(r, "evento")}
+
+
+def test_crear_usuario_registra_quien_y_a_quien(cliente, monkeypatch, caplog):
+    main.app.dependency_overrides[auth.get_current_user] = _asesor
+    monkeypatch.setattr(main, "get_db_connection", lambda: ConexionFalsa(CursorFalso(fila={"id": 55})))
+    with caplog.at_level(logging.WARNING, logger="agrolens.seguridad"):
+        respuesta = cliente.post("/api/auth/usuarios", json={
+            "email": "nueva@ejemplo.com", "nombre": "Nueva", "password": "una-clave-bien-larga", "rol": "ASESOR"})
+    assert respuesta.status_code == 201
+    evento = _eventos(caplog)["usuario_creado"]
+    assert (evento.usuario_id, evento.objetivo_id, evento.motivo) == ("1", "55", "rol ASESOR")
+    texto = " ".join(str(v) for v in vars(evento).values())
+    assert "una-clave-bien-larga" not in texto and "@ejemplo.com" not in texto
+
+
+def test_crear_usuario_con_password_corta_es_rechazado(cliente):
+    main.app.dependency_overrides[auth.get_current_user] = _asesor
+    respuesta = cliente.post("/api/auth/usuarios", json={
+        "email": "nueva@ejemplo.com", "nombre": "Nueva", "password": "corta123", "rol": "ASESOR"})
+    assert respuesta.status_code == 400
+    assert "12 caracteres" in respuesta.json()["detail"]
+
+
+class CursorCambioUsuario(CursorFalso):
+    """Primero devuelve el usuario como estaba y, después del UPDATE, como quedó."""
+
+    def __init__(self, antes, despues):
+        super().__init__(fila=antes)
+        self.despues = despues
+
+    def execute(self, consulta, parametros=None):
+        super().execute(consulta, parametros)
+        if "UPDATE usuarios" in consulta:
+            self.fila = self.despues
+
+
+def test_cambios_de_rol_estado_y_password_quedan_registrados(cliente, monkeypatch, caplog):
+    main.app.dependency_overrides[auth.get_current_user] = _asesor
+    antes = usuario(id=9, rol="CLIENTE", cliente_id=3, activo=True, password_hash="viejo")
+    despues = {**antes, "rol": "ASESOR", "cliente_id": None, "activo": False}
+    monkeypatch.setattr(main, "get_db_connection", lambda: ConexionFalsa(CursorCambioUsuario(antes, despues)))
+    with caplog.at_level(logging.WARNING, logger="agrolens.seguridad"):
+        respuesta = cliente.patch("/api/auth/usuarios/9", json={
+            "rol": "ASESOR", "activo": False, "password": "una-clave-bien-larga"})
+    assert respuesta.status_code == 200
+    eventos = _eventos(caplog)
+    assert set(eventos) == {"usuario_rol_cambiado", "usuario_cliente_cambiado", "usuario_deshabilitado",
+                            "usuario_password_cambiada"}
+    assert eventos["usuario_rol_cambiado"].motivo == "CLIENTE a ASESOR"
+    assert all(e.usuario_id == "1" and e.objetivo_id == "9" for e in eventos.values())
+
+
+def test_cambiar_solo_el_nombre_no_registra_eventos(cliente, monkeypatch, caplog):
+    main.app.dependency_overrides[auth.get_current_user] = _asesor
+    antes = usuario(id=9, activo=True, password_hash="viejo")
+    monkeypatch.setattr(main, "get_db_connection",
+                        lambda: ConexionFalsa(CursorCambioUsuario(antes, {**antes, "nombre": "Otro"})))
+    with caplog.at_level(logging.WARNING, logger="agrolens.seguridad"):
+        assert cliente.patch("/api/auth/usuarios/9", json={"nombre": "Otro"}).status_code == 200
+    assert not _eventos(caplog)

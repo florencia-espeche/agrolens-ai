@@ -94,8 +94,8 @@ export default function UsuariosModal({
 
   const handleCrear = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !nombre.trim() || password.length < 6) {
-      setError("Completa email, nombre y contraseña (mínimo 6 caracteres).");
+    if (!email.trim() || !nombre.trim() || password.trim().length < 12) {
+      setError("Completa email, nombre y contraseña (mínimo 12 caracteres).");
       return;
     }
     if (rol === "CLIENTE" && !clienteId) {
@@ -207,7 +207,7 @@ export default function UsuariosModal({
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Contraseña (mín. 6 caracteres)"
+                placeholder="Contraseña (mín. 12 caracteres)"
                 className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
               <select
