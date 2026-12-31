@@ -81,13 +81,29 @@ More screenshots in [Security detections](SECURITY_DETECTIONS.md#test-results).
 ## Lessons learned
 
 - **Three alerts for one attack.** The rule runs every 5 minutes over the last 15, so it sees the same attack several times. Grouping by IP kept them in a single incident.
-- **Brute force did not open its own incident.** That rule lives in Azure Monitor and sends an email, but it is not in Sentinel.
+- **Brute force did not open its own incident.** That rule lives in Azure Monitor and sends an email, but it was not in Sentinel. Fixed the same day.
 - **A slow attack would go unnoticed.** The rule needs 5 accounts within 15 minutes. One attempt every 10 minutes would not trigger it.
+
+## Follow-up: the new brute force rule
+
+After this incident I added a Sentinel rule that looks for 8 or more failures from one IP on the same account within 15 minutes. I tested it the same day with another simulated attack:
+
+| Time | Event |
+|---|---|
+| 05:02:59 | The rules finish deploying with Bicep |
+| 05:03:42 | The attack starts: 15 attempts against a non-existent account |
+| 05:04:09 | The API locks the account: 10 failed attempts and 5 blocked |
+| 05:04:13 | The attack ends |
+| 05:13:15 | Sentinel creates incident #2, `AgroLens - Fuerza bruta contra una cuenta` |
+
+It took 9 minutes 33 seconds from the first attempt to the incident. There were no successful sign-ins. This rule links the IP and also the targeted account, shown as `email_hash`.
+
+![Brute force incident in Microsoft Sentinel, with the IP masked and the targeted account](img/sentinel-fuerza-bruta.png)
 
 ## Improvements
 
 - [x] New passwords of 12 characters or more, hashed with 600,000 iterations.
 - [x] Logging of new users, role changes and password changes.
-- [ ] Brute force rule in Sentinel as well: written in [`sentinel.bicep`](../infra/sentinel.bicep), to be deployed and tested.
-- [ ] Rule for slow attacks: distinct accounts per IP over 24 hours. Written, to be deployed and tested.
+- [x] Brute force rule in Sentinel as well, deployed with [`sentinel.bicep`](../infra/sentinel.bicep) and tested.
+- [ ] Rule for slow attacks: distinct accounts per IP over 24 hours. Deployed, to be tested.
 - [ ] Test the rules for successful sign-in after failures (`T1078`) and access to other clients' fields (`T1213`).

@@ -81,13 +81,29 @@ Más capturas en [Detecciones de seguridad](DETECCIONES_SEGURIDAD.md#resultado-d
 ## Aprendizajes
 
 - **Tres alertas para un solo ataque.** La regla corre cada 5 minutos y revisa los últimos 15, así que ve el mismo ataque varias veces. La agrupación por IP las dejó en un solo incidente.
-- **La fuerza bruta no abrió un incidente propio.** Esa regla está en Azure Monitor y avisa por correo, pero no en Sentinel.
+- **La fuerza bruta no abrió un incidente propio.** Esa regla está en Azure Monitor y avisa por correo, pero no estaba en Sentinel. Se corrigió el mismo día.
 - **Un ataque lento pasaría inadvertido.** La regla necesita 5 cuentas en 15 minutos. Con un intento cada 10 minutos no se activaría.
+
+## Seguimiento: la regla nueva de fuerza bruta
+
+Después de este incidente agregué a Sentinel una regla que busca 8 o más fallos de una IP contra la misma cuenta en 15 minutos. La probé el mismo día con otro ataque simulado:
+
+| Hora | Evento |
+|---|---|
+| 05:02:59 | Termina el despliegue de las reglas con Bicep |
+| 05:03:42 | Empieza el ataque: 15 intentos contra una cuenta inexistente |
+| 05:04:09 | La API bloquea la cuenta: 10 intentos fallidos y 5 bloqueados |
+| 05:04:13 | Termina el ataque |
+| 05:13:15 | Sentinel crea el incidente #2, `AgroLens - Fuerza bruta contra una cuenta` |
+
+Pasaron 9 minutos y 33 segundos entre el primer intento y el incidente. No hubo ingresos correctos. Esta regla vincula la IP y también la cuenta atacada, que aparece como `email_hash`.
+
+![Incidente de fuerza bruta en Microsoft Sentinel, con la IP tapada y la cuenta atacada](img/sentinel-fuerza-bruta.png)
 
 ## Mejoras
 
 - [x] Contraseñas nuevas de 12 caracteres o más, y hash con 600.000 iteraciones.
 - [x] Registro de altas, cambios de rol y cambios de contraseña de los usuarios.
-- [ ] Regla de fuerza bruta también en Sentinel: escrita en [`sentinel.bicep`](../infra/sentinel.bicep), falta desplegarla y probarla.
-- [ ] Regla para ataques lentos: cuentas distintas por IP en 24 horas. Escrita, falta desplegarla y probarla.
+- [x] Regla de fuerza bruta también en Sentinel, desplegada con [`sentinel.bicep`](../infra/sentinel.bicep) y probada.
+- [ ] Regla para ataques lentos: cuentas distintas por IP en 24 horas. Desplegada, falta probarla.
 - [ ] Probar las reglas de ingreso correcto tras varios fallos (`T1078`) y de acceso a lotes ajenos (`T1213`).
