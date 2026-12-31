@@ -1,6 +1,7 @@
-"""Autenticación JWT (HS256), hashing PBKDF2 y control de acceso multi-tenant."""
+"""Autenticación JWT (HS256), hashing PBKDF2, control de acceso multi-tenant y eventos de seguridad."""
 
 import base64
+import contextvars
 import hashlib
 import hmac
 import json
@@ -15,21 +16,35 @@ from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 PBKDF2_ITERATIONS = 200_000
-TOKEN_TTL_SECONDS = 7 * 24 * 3600  # 7 días
+
+
+def _entero_env(nombre: str, por_defecto: int, minimo: int, maximo: int) -> int:
+    try:
+        valor = int(os.getenv(nombre, str(por_defecto)))
+    except ValueError:
+        return por_defecto
+    return max(minimo, min(maximo, valor))
+
+
+# Duración de la sesión. Corta a propósito: el token vive en el navegador.
+TOKEN_TTL_SECONDS = _entero_env("SESION_HORAS", 8, 1, 72) * 3600
 ROLES_VALIDOS = ("ASESOR", "CLIENTE")
 
 # Contraseña que traía el código en versiones anteriores. Es pública: nunca debe aceptarse.
-PASSWORD_PUBLICA_ANTERIOR = "AgroLens2026!"
+PASSWORD_PUBLICA_ANTERIOR = "AgroLens2026!"  # nosec B105: se guarda solo para rechazarla
 EMAIL_ADMIN_POR_DEFECTO = "admin@agrolens.local"
 
-# Límite de intentos fallidos por email
+# Límite de intentos fallidos por email y por IP
 MAX_INTENTOS_FALLIDOS = 10
+MAX_INTENTOS_POR_IP = 30
 VENTANA_INTENTOS_SEGUNDOS = 5 * 60
 
 # Tiempo máximo que tarda en aplicarse una baja o un cambio de rol
 CACHE_USUARIO_SEGUNDOS = 60
 
 logger = logging.getLogger("agrolens.auth")
+# Hijo de "agrolens": llega a Application Insights junto con el resto de los registros.
+logger_seguridad = logging.getLogger("agrolens.seguridad")
 _candado = threading.Lock()
 _intentos_fallidos: Dict[str, list] = {}
 _cache_usuarios: Dict[int, tuple] = {}
@@ -37,17 +52,66 @@ _secreto_temporal = secrets.token_bytes(32)
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
+# IP y ruta de la solicitud en curso. Las completa un middleware de main.py.
+ip_actual: contextvars.ContextVar[str] = contextvars.ContextVar("ip_actual", default="")
+ruta_actual: contextvars.ContextVar[str] = contextvars.ContextVar("ruta_actual", default="")
+
+
+def es_produccion() -> bool:
+    """Render define RENDER, Azure App Service define WEBSITE_SITE_NAME."""
+    entorno = os.getenv("ENTORNO", "").strip().lower()
+    return bool(os.getenv("RENDER") or os.getenv("WEBSITE_SITE_NAME") or entorno in ("produccion", "production"))
+
+
+def validar_configuracion() -> None:
+    """Impide arrancar en producción sin una clave propia para firmar las sesiones."""
+    secreto = os.getenv("JWT_SECRET") or os.getenv("SECRET_KEY") or ""
+    if es_produccion() and len(secreto) < 32:
+        raise RuntimeError(
+            "Falta JWT_SECRET (mínimo 32 caracteres). Generala con: openssl rand -hex 32"
+        )
+    if not secreto:
+        logger.warning("JWT_SECRET no está configurada: se usa una clave temporal y las sesiones se pierden al reiniciar.")
+
 
 def _get_jwt_secret() -> bytes:
     """Obtiene la clave secreta para firmar tokens JWT."""
     secret = os.getenv("JWT_SECRET") or os.getenv("SECRET_KEY")
     if secret:
         return secret.encode("utf-8")
-    # Fallback si JWT_SECRET aún no fue configurado: deriva de un dato secreto del servidor
-    db_url = os.getenv("DATABASE_URL")
-    if not db_url:
-        return _secreto_temporal
-    return hashlib.sha256(f"agrolens-jwt::{db_url}".encode("utf-8")).digest()
+    if es_produccion():
+        raise RuntimeError("Falta JWT_SECRET.")
+    # Solo en desarrollo: una clave al azar que cambia en cada reinicio.
+    return _secreto_temporal
+
+
+def ocultar_email(email: Optional[str]) -> str:
+    """Identificador estable del email que no lo deja leer en los registros."""
+    if not email:
+        return ""
+    try:
+        clave = _get_jwt_secret()
+    except RuntimeError:
+        clave = _secreto_temporal
+    return hmac.new(clave, email.strip().lower().encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+
+
+def evento_seguridad(evento: str, nivel: int = logging.WARNING, email: Optional[str] = None,
+                     usuario: Optional[Dict[str, Any]] = None, motivo: str = "") -> None:
+    """Registra un evento de seguridad con campos fijos, que en Azure llegan como customDimensions.
+
+    Nunca incluye contraseñas, tokens ni el email en claro.
+    """
+    datos = {
+        "evento": evento,
+        "ip_origen": ip_actual.get(),
+        "ruta": ruta_actual.get(),
+        "motivo": motivo,
+        "email_hash": ocultar_email(email or (usuario or {}).get("email")),
+        "usuario_id": str((usuario or {}).get("id") or ""),
+        "rol": str((usuario or {}).get("rol") or ""),
+    }
+    logger_seguridad.log(nivel, "evento_seguridad %s", evento, extra=datos)
 
 
 def _b64url_encode(raw: bytes) -> str:
@@ -95,21 +159,32 @@ def _intentos_recientes(email: str, ahora: float) -> list:
     return [t for t in _intentos_fallidos.get(email, []) if ahora - t < VENTANA_INTENTOS_SEGUNDOS]
 
 
+def _clave_ip(ip: str) -> str:
+    return f"ip::{ip}"
+
+
 def verificar_limite_intentos(email: str) -> None:
-    """Responde 429 si el email acumuló demasiados intentos fallidos recientes."""
+    """Responde 429 si el email o la IP acumularon demasiados intentos fallidos recientes."""
+    ip = ip_actual.get()
+    ahora = time.time()
     with _candado:
-        if len(_intentos_recientes(email, time.time())) >= MAX_INTENTOS_FALLIDOS:
-            logger.warning("Inicio de sesión bloqueado por exceso de intentos fallidos.")
-            raise HTTPException(
-                status_code=429,
-                detail="Demasiados intentos fallidos. Espera unos minutos y vuelve a probar.",
-            )
+        por_email = len(_intentos_recientes(email, ahora)) >= MAX_INTENTOS_FALLIDOS
+        por_ip = bool(ip) and len(_intentos_recientes(_clave_ip(ip), ahora)) >= MAX_INTENTOS_POR_IP
+    if por_email or por_ip:
+        evento_seguridad("login_bloqueado", email=email, motivo="ip" if por_ip else "email")
+        raise HTTPException(
+            status_code=429,
+            detail="Demasiados intentos fallidos. Espera unos minutos y vuelve a probar.",
+        )
 
 
 def registrar_intento_fallido(email: str) -> None:
+    ip = ip_actual.get()
     ahora = time.time()
     with _candado:
         _intentos_fallidos[email] = _intentos_recientes(email, ahora) + [ahora]
+        if ip:
+            _intentos_fallidos[_clave_ip(ip)] = _intentos_recientes(_clave_ip(ip), ahora) + [ahora]
         if len(_intentos_fallidos) > 1000:
             for clave in list(_intentos_fallidos):
                 if not _intentos_recientes(clave, ahora):
@@ -117,6 +192,7 @@ def registrar_intento_fallido(email: str) -> None:
 
 
 def limpiar_intentos(email: str) -> None:
+    # Solo se limpia el email: la IP conserva sus fallos para detectar password spraying.
     with _candado:
         _intentos_fallidos.pop(email, None)
 
@@ -167,7 +243,10 @@ def decode_access_token(token: str) -> Dict[str, Any]:
             raise ValueError("Token expirado")
         return payload
     except Exception as exc:
-        raise HTTPException(status_code=401, detail=f"Sesión inválida o expirada: {exc}") from exc
+        # El motivo queda en el registro de seguridad, no en la respuesta.
+        motivo = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        evento_seguridad("sesion_invalida", motivo=motivo[:80])
+        raise HTTPException(status_code=401, detail="Sesión inválida o expirada.") from exc
 
 
 def _obtener_usuario_vigente(usuario_id: int) -> Optional[Dict[str, Any]]:
@@ -216,6 +295,8 @@ def get_current_user(
     payload = decode_access_token(credentials.credentials)
     usuario = _obtener_usuario_vigente(int(payload["sub"]))
     if not usuario or not usuario["activo"]:
+        evento_seguridad("sesion_invalida", motivo="usuario inexistente o deshabilitado",
+                         usuario={"id": payload.get("sub")})
         raise HTTPException(status_code=401, detail="Sesión inválida o usuario deshabilitado.")
     return {
         "id": usuario["id"],
@@ -223,12 +304,28 @@ def get_current_user(
         "nombre": usuario["nombre"],
         "rol": usuario["rol"],
         "cliente_id": usuario["cliente_id"],
+        "solo_lectura": es_solo_lectura(usuario["email"]),
     }
+
+
+def es_solo_lectura(email: Optional[str]) -> bool:
+    """Las cuentas de USUARIOS_SOLO_LECTURA (por ejemplo, la demo pública) no pueden modificar datos."""
+    lista = {e.strip().lower() for e in os.getenv("USUARIOS_SOLO_LECTURA", "").split(",") if e.strip()}
+    return bool(email) and email.strip().lower() in lista
+
+
+def require_escritura(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    """Exige un usuario que pueda modificar datos."""
+    if user.get("solo_lectura"):
+        evento_seguridad("escritura_bloqueada", usuario=user, motivo="cuenta de solo lectura")
+        raise HTTPException(status_code=403, detail="La cuenta de demostración es de solo lectura.")
+    return user
 
 
 def require_asesor(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
     """Restringe un endpoint exclusivamente al rol ASESOR."""
     if user["rol"] != "ASESOR":
+        evento_seguridad("acceso_denegado", usuario=user, motivo="requiere rol ASESOR")
         raise HTTPException(
             status_code=403,
             detail="Esta acción requiere perfil Asesor / Gerente.",
@@ -246,6 +343,7 @@ def verificar_acceso_lote(cur: Any, lote_id: int, user: Dict[str, Any]) -> Dict[
     if not lote:
         raise HTTPException(status_code=404, detail="Lote no encontrado.")
     if user["rol"] == "CLIENTE" and lote["cliente_id"] != user.get("cliente_id"):
+        evento_seguridad("acceso_denegado", usuario=user, motivo=f"lote {lote_id} de otro cliente")
         raise HTTPException(
             status_code=403,
             detail="No tienes permiso para acceder a este lote.",
@@ -263,7 +361,7 @@ def seed_default_admin_if_empty(cur: Any) -> None:
     password = os.getenv("ADMIN_DEFAULT_PASSWORD") or ""
     if password == PASSWORD_PUBLICA_ANTERIOR:
         logger.error("ADMIN_DEFAULT_PASSWORD usa una contraseña pública. Configura otra.")
-        password = ""
+        password = ""  # nosec B105: se descarta la contraseña pública
 
     cur.execute("SELECT COUNT(*) AS total FROM usuarios;")
     if int(cur.fetchone()["total"]) == 0:
@@ -299,3 +397,31 @@ def seed_default_admin_if_empty(cur: Any) -> None:
             (hash_password(password), fila["id"]),
         )
         logger.info("Se reemplazó la contraseña pública del administrador.")
+
+
+# ---------------------------------------------------------------- límite del chat de IA
+
+_consultas_chat: Dict[str, list] = {}
+
+
+def verificar_limite_chat(user: Dict[str, Any]) -> None:
+    """Limita las consultas al asistente de IA por usuario y por hora, para controlar el gasto."""
+    maximo = _entero_env("CHAT_MAX_POR_HORA", 20, 1, 500)
+    if user.get("solo_lectura"):
+        maximo = min(maximo, _entero_env("CHAT_MAX_POR_HORA_DEMO", 5, 1, 100))
+    clave = str(user["id"])
+    ahora = time.time()
+    with _candado:
+        recientes = [t for t in _consultas_chat.get(clave, []) if ahora - t < 3600]
+        if len(recientes) >= maximo:
+            _consultas_chat[clave] = recientes
+            bloqueado = True
+        else:
+            _consultas_chat[clave] = recientes + [ahora]
+            bloqueado = False
+    if bloqueado:
+        evento_seguridad("limite_chat", usuario=user, motivo=f"más de {maximo} consultas por hora")
+        raise HTTPException(
+            status_code=429,
+            detail="Alcanzaste el límite de consultas al asistente. Probá de nuevo más tarde.",
+        )

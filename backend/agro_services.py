@@ -7,12 +7,14 @@ import logging
 import math
 import os
 import re
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405: solo para tipos; el texto se lee con defusedxml
 import zipfile
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import requests
+from defusedxml import ElementTree as DefusedET
+from defusedxml.common import DefusedXmlException
 
 logger = logging.getLogger("agrolens.servicios")
 
@@ -193,8 +195,9 @@ def _extraer_nombre_props(props: Any, indice: int) -> str:
 
 def _parsear_kml_texto(kml_texto: str) -> list[dict[str, Any]]:
     try:
-        root = ET.fromstring(kml_texto)
-    except ET.ParseError as exc:
+        # defusedxml rechaza entidades y DTD: evita ataques como billion laughs en archivos subidos.
+        root = DefusedET.fromstring(kml_texto)
+    except (ET.ParseError, DefusedXmlException) as exc:
         raise ValueError(f"El archivo KML no tiene formato XML válido: {exc}") from exc
 
     def tag_local(elem: ET.Element) -> str:

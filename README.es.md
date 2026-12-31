@@ -20,9 +20,9 @@ Plataforma full-stack de monitoreo agrícola que combina imágenes satelitales (
 - **Demo en vivo (frontend):** [https://agrolens-ai-ochre.vercel.app/](https://agrolens-ai-ochre.vercel.app/)
   - **Email:** `demo@agrolens.local`
   - **Contraseña:** `DemoAgrolens`
-  - El usuario demo tiene perfil Cliente y solo ve un establecimiento de ejemplo.
+  - El usuario demo tiene perfil Cliente, es de **solo lectura** y solo ve un establecimiento de ejemplo.
 - **API (backend):** [https://agrolens-ai-bs39.onrender.com](https://agrolens-ai-bs39.onrender.com)
-- **Documentación interactiva de la API:** [https://agrolens-ai-bs39.onrender.com/docs](https://agrolens-ai-bs39.onrender.com/docs)
+- **Documentación interactiva de la API:** `http://localhost:8000/docs` al ejecutarla en local. En producción queda oculta por seguridad.
 
 ---
 
@@ -63,7 +63,7 @@ requests
 | order by errores desc
 ```
 
-📄 [Informe del incidente simulado](docs/INCIDENTE_2026-12-16_base_de_datos.md) · [Guía de despliegue en Azure](docs/GUIA_AZURE.md)
+📄 [Informe del incidente simulado](docs/INCIDENTE_2026-12-16_base_de_datos.md) · [Guía de despliegue en Azure](docs/GUIA_AZURE.md) · [Detecciones de seguridad](docs/DETECCIONES_SEGURIDAD.md)
 
 ---
 
@@ -71,10 +71,30 @@ requests
 
 Requiere inicio de sesión. Hay dos perfiles: **Asesor**, con acceso a toda la cartera, y **Cliente**, limitado a su establecimiento.
 
-- Las contraseñas se guardan con hash y las sesiones usan tokens firmados con vencimiento.
+- Las contraseñas se guardan con hash PBKDF2 y las sesiones usan tokens firmados que vencen a las 8 horas.
+- En producción, la API no arranca sin una clave propia para firmar las sesiones (`JWT_SECRET`).
 - Un usuario desactivado pierde el acceso en un minuto como máximo.
-- Los intentos fallidos repetidos se bloquean de forma temporal.
+- Los intentos fallidos repetidos se bloquean por cuenta y por IP, lo que frena la fuerza bruta y el password spraying.
+- La cuenta de demostración es de solo lectura y tiene un límite menor de consultas a la IA.
+- El asistente de IA lee los datos del lote desde la base, después de verificar que el usuario tenga acceso, y tiene un límite de consultas por hora.
+- Los archivos KML se leen con `defusedxml`, que bloquea ataques con entidades XML.
+- La API solo acepta solicitudes de la web propia (CORS) y agrega cabeceras de seguridad. La documentación interactiva queda oculta en producción.
 - Las claves se leen de variables de entorno y se excluyen del monitoreo.
+
+### Monitoreo de seguridad
+
+Cada evento de seguridad (inicios de sesión fallidos, bloqueos, accesos denegados y abuso del asistente) se registra con campos fijos en Application Insights, sin contraseñas ni emails en claro. Con KQL se detectan **fuerza bruta (T1110.001)**, **password spraying (T1110.003)** y accesos a lotes ajenos, se generan alertas en Azure Monitor y se llevan las reglas a **Microsoft Sentinel**.
+
+```kusto
+traces
+| where timestamp > ago(1h)
+| where message == "evento_seguridad login_fallido"
+| extend ip = tostring(customDimensions.ip_origen), cuenta = tostring(customDimensions.email_hash)
+| summarize cuentas = dcount(cuenta), intentos = count() by ip, bin(timestamp, 15m)
+| where cuentas >= 5
+```
+
+Incluye un [script para simular ataques](scripts/simular_fuerza_bruta.py) contra la propia API y comprobar las detecciones. Detalles en [Detecciones de seguridad](docs/DETECCIONES_SEGURIDAD.md).
 
 ---
 
@@ -109,6 +129,17 @@ npm install
 NEXT_PUBLIC_API_URL=http://localhost:8000 npm run dev
 ```
 
+### Pruebas
+
+Desde la carpeta principal del proyecto:
+
+```bash
+pip install -r backend/requirements-dev.txt
+python -m pytest
+```
+
+Prueban los controles de seguridad: firma y vencimiento de sesiones, CORS, cabeceras, límites de intentos, cuenta de solo lectura, aislamiento entre clientes, chat de IA y archivos KML maliciosos.
+
 ---
 
 ## 📁 Estructura del Proyecto
@@ -123,11 +154,12 @@ agrolens-ai/
 │   ├── db.py                  # Conexión a la base de datos
 │   ├── agro_services.py       # Importación KML/GeoJSON y NASA POWER
 │   ├── telemetria.py          # Registros y Application Insights
+│   ├── tests/                 # Pruebas de seguridad
 │   └── requirements.txt       # Dependencias de la API
 ├── database/
 │   ├── schema.sql             # Tablas, PostGIS e índices
 │   └── seed_lotes.sql         # Lotes de ejemplo
-├── docs/                      # Guía de Azure e informe del incidente
+├── docs/                      # Guía de Azure, informe del incidente y detecciones
 ├── frontend/src/
 │   ├── app/                   # Páginas, layout y estilos
 │   ├── components/            # Mapa, gráficos, alertas y usuarios
@@ -135,6 +167,8 @@ agrolens-ai/
 ├── pipelines/
 │   ├── etl_ingesta_agro.py    # Ingesta satelital y climática
 │   └── ia_detector_alertas.py # Isolation Forest, Gemini y Telegram
+├── scripts/
+│   └── simular_fuerza_bruta.py # Simulación de ataques contra la propia API
 ├── .env.example               # Variables de entorno necesarias
 └── requirements.txt           # Dependencias de los pipelines
 ```
@@ -159,4 +193,4 @@ agrolens-ai/
 | `POST` | `/api/chat-lote` | Consultas a la IA sobre un lote |
 | `POST` | `/api/suscribir-telegram` | Suscripción a alertas por Telegram |
 
-Salvo `/`, `/health` y el inicio de sesión, todos los endpoints requieren un token. La lista completa está en la documentación interactiva.
+Salvo `/`, `/health` y el inicio de sesión, todos los endpoints requieren un token. La lista completa está en la documentación interactiva, disponible en local.

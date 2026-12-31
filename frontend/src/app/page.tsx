@@ -1339,9 +1339,9 @@ export default function Home() {
                 {loteActivoId && seriesLote ? (
                   <ChatLote
                     key={loteActivoId}
+                    loteId={loteActivoId}
                     loteNombre={seriesLote.lote.nombre_lote}
                     datosLote={datosCombinadosLote}
-                    recorridas={recorridasLoteActivo}
                   />
                 ) : (
                   <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-sm text-slate-400">

@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { Sparkles, Send } from "lucide-react";
-import type { RecorridaCampo } from "@/components/RecorridaModal";
 import { authFetch } from "@/lib/auth";
 
 export interface DatoCombinadoLote {
@@ -20,10 +19,14 @@ interface Mensaje {
 }
 
 interface ChatLoteProps {
+  loteId: number;
   loteNombre: string;
+  // Solo se usa para saber si el lote tiene datos: el servidor lee los datos de la base.
   datosLote: DatoCombinadoLote[];
-  recorridas?: RecorridaCampo[];
 }
+
+// Debe coincidir con MAX_LARGO_PREGUNTA del backend.
+const MAX_LARGO_PREGUNTA = 500;
 
 const SUGERENCIAS = [
   "¿Cuál fue la semana con peor caída de NDVI y cuánto llovió?",
@@ -34,16 +37,16 @@ const SUGERENCIAS = [
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 export default function ChatLote({
+  loteId,
   loteNombre,
   datosLote,
-  recorridas = [],
 }: ChatLoteProps) {
   const [mensajes, setMensajes] = useState<Mensaje[]>([]);
   const [input, setInput] = useState("");
   const [cargando, setCargando] = useState(false);
 
   const enviarPregunta = async (textoPregunta: string) => {
-    const pregunta = textoPregunta.trim();
+    const pregunta = textoPregunta.trim().slice(0, MAX_LARGO_PREGUNTA);
     if (!pregunta || cargando || datosLote.length === 0) return;
 
     setMensajes((prev) => [...prev, { rol: "user", texto: pregunta }]);
@@ -54,27 +57,29 @@ export default function ChatLote({
       const res = await authFetch(`${API_URL}/api/chat-lote`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lote_nombre: loteNombre,
-          pregunta,
-          datos: datosLote.slice(-60),
-          recorridas: recorridas.slice(0, 10),
-        }),
+        body: JSON.stringify({ lote_id: loteId, pregunta }),
       });
 
-      if (!res.ok) throw new Error();
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        // 429: límite de consultas. El backend explica el motivo en "detail".
+        const detalle = typeof data?.detail === "string" ? data.detail : null;
+        throw new Error(detalle || "No pude consultar al asistente en este momento. Intenta nuevamente.");
+      }
 
       setMensajes((prev) => [
         ...prev,
         { rol: "assistant", texto: data.respuesta },
       ]);
-    } catch {
+    } catch (error) {
       setMensajes((prev) => [
         ...prev,
         {
           rol: "assistant",
-          texto: "No pude consultar al asistente en este momento. Intenta nuevamente.",
+          texto:
+            error instanceof Error && error.message
+              ? error.message
+              : "No pude consultar al asistente en este momento. Intenta nuevamente.",
         },
       ]);
     } finally {
@@ -146,6 +151,7 @@ export default function ChatLote({
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
+          maxLength={MAX_LARGO_PREGUNTA}
           placeholder="Pregunta sobre NDVI, lluvias o anomalías..."
           disabled={cargando || datosLote.length === 0}
           className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none disabled:opacity-50"

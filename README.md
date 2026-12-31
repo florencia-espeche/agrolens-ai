@@ -20,9 +20,9 @@ Full-stack crop monitoring platform that combines satellite imagery (**Sentinel-
 - **Live demo (frontend):** [https://agrolens-ai-ochre.vercel.app/](https://agrolens-ai-ochre.vercel.app/)
   - **Email:** `demo@agrolens.local`
   - **Password:** `DemoAgrolens`
-  - The demo user has the Cliente (client) role and only sees a sample farm.
+  - The demo user has the Cliente (client) role, is **read-only** and only sees a sample farm.
 - **API (backend):** [https://agrolens-ai-bs39.onrender.com](https://agrolens-ai-bs39.onrender.com)
-- **Interactive API docs:** [https://agrolens-ai-bs39.onrender.com/docs](https://agrolens-ai-bs39.onrender.com/docs)
+- **Interactive API docs:** `http://localhost:8000/docs` when running locally. Hidden in production for security.
 
 ---
 
@@ -63,7 +63,7 @@ requests
 | order by errores desc
 ```
 
-📄 [Simulated incident report](docs/INCIDENT_2026-12-16_database.md) · [Azure deployment guide](docs/GUIA_AZURE.md) (in Spanish)
+📄 [Simulated incident report](docs/INCIDENT_2026-12-16_database.md) · [Azure deployment guide](docs/GUIA_AZURE.md) (in Spanish) · [Security detections](docs/SECURITY_DETECTIONS.md)
 
 ---
 
@@ -71,10 +71,30 @@ requests
 
 Sign-in is required. There are two roles: **Asesor** (advisor), with access to the whole portfolio, and **Cliente** (client), limited to their own farm.
 
-- Passwords are stored hashed, and sessions use signed tokens that expire.
+- Passwords are hashed with PBKDF2, and sessions use signed tokens that expire after 8 hours.
+- In production, the API refuses to start without its own session signing key (`JWT_SECRET`).
 - Disabled users lose access within one minute.
-- Repeated failed sign-ins are temporarily blocked.
+- Repeated failed sign-ins are blocked per account and per IP, which stops brute force and password spraying.
+- The demo account is read-only and has a lower AI query limit.
+- The AI assistant reads the field data from the database, after checking that the user has access, and has an hourly query limit.
+- KML files are parsed with `defusedxml`, which blocks XML entity attacks.
+- The API only accepts requests from its own web app (CORS) and adds security headers. The interactive docs are hidden in production.
 - Secrets are read from environment variables and excluded from telemetry.
+
+### Security monitoring
+
+Every security event (failed sign-ins, lockouts, denied access and AI assistant abuse) is logged with fixed fields in Application Insights, without passwords or plain-text emails. KQL queries detect **brute force (T1110.001)**, **password spraying (T1110.003)** and attempts to read other clients' fields. They trigger Azure Monitor alerts and run as **Microsoft Sentinel** analytics rules.
+
+```kusto
+traces
+| where timestamp > ago(1h)
+| where message == "evento_seguridad login_fallido"
+| extend ip = tostring(customDimensions.ip_origen), account = tostring(customDimensions.email_hash)
+| summarize accounts = dcount(account), attempts = count() by ip, bin(timestamp, 15m)
+| where accounts >= 5
+```
+
+A [simulation script](scripts/simular_fuerza_bruta.py) attacks your own API to test the detections. Details in [Security detections](docs/SECURITY_DETECTIONS.md).
 
 ---
 
@@ -109,6 +129,17 @@ npm install
 NEXT_PUBLIC_API_URL=http://localhost:8000 npm run dev
 ```
 
+### Tests
+
+From the project root:
+
+```bash
+pip install -r backend/requirements-dev.txt
+python -m pytest
+```
+
+They cover the security controls: session signing and expiry, CORS, headers, sign-in limits, the read-only account, client isolation, the AI chat and malicious KML files.
+
 ---
 
 ## 📁 Project Structure
@@ -123,11 +154,12 @@ agrolens-ai/
 │   ├── db.py                  # Database connection
 │   ├── agro_services.py       # KML/GeoJSON import and NASA POWER
 │   ├── telemetria.py          # Logging and Application Insights
+│   ├── tests/                 # Security tests
 │   └── requirements.txt       # API dependencies
 ├── database/
 │   ├── schema.sql             # Tables, PostGIS and indexes
 │   └── seed_lotes.sql         # Sample fields
-├── docs/                      # Azure guide and incident report
+├── docs/                      # Azure guide, incident report and detections
 ├── frontend/src/
 │   ├── app/                   # Pages, layout and styles
 │   ├── components/            # Map, charts, alerts and users
@@ -135,6 +167,8 @@ agrolens-ai/
 ├── pipelines/
 │   ├── etl_ingesta_agro.py    # Satellite and climate ingestion
 │   └── ia_detector_alertas.py # Isolation Forest, Gemini and Telegram
+├── scripts/
+│   └── simular_fuerza_bruta.py # Attack simulation against your own API
 ├── .env.example               # Required environment variables
 └── requirements.txt           # Pipeline dependencies
 ```
@@ -159,4 +193,4 @@ agrolens-ai/
 | `POST` | `/api/chat-lote` | Ask the AI about a field |
 | `POST` | `/api/suscribir-telegram` | Subscribe to Telegram alerts |
 
-Except for `/`, `/health` and sign-in, every endpoint requires a token. The full list is in the interactive docs.
+Except for `/`, `/health` and sign-in, every endpoint requires a token. The full list is in the interactive docs, available locally.
