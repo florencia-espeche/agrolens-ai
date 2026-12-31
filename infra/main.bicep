@@ -36,6 +36,12 @@ param repositorioGithub string = 'florencia-espeche/agrolens-ai'
 ])
 param planSku string = 'F1'
 
+@description('Nombre de un App Service Plan existente en el grupo, si se quiere reutilizar (por ejemplo para no superar el límite de 1 plan F1 gratuito por región). Vacío crea uno nuevo.')
+param planExistente string = ''
+
+@description('Nombre de una Web App existente en el grupo, si se quiere endurecer y migrar a Key Vault en el lugar. Vacío crea una nueva.')
+param apiExistente string = ''
+
 @description('Email del primer usuario Asesor.')
 param emailAdministradorApp string
 
@@ -52,8 +58,9 @@ param presupuestoMensual int = 10
 param inicioPresupuesto string = utcNow('yyyy-MM-01')
 
 var sufijo = take(uniqueString(resourceGroup().id), 6)
-var apiNombre = '${nombre}-api-${sufijo}'
+var apiNombre = empty(apiExistente) ? '${nombre}-api-${sufijo}' : apiExistente
 var bovedaNombre = 'kv-${nombre}-${sufijo}'
+var planNombre = 'asp-${nombre}-${sufijo}'
 var etiquetas = {
   proyecto: 'agrolens'
   entorno: 'laboratorio'
@@ -126,8 +133,8 @@ resource accesoAdministrador 'Microsoft.Authorization/roleAssignments@2022-04-01
 
 // ----------------------------------------------------------------- API
 
-resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
-  name: 'asp-${nombre}-${sufijo}'
+resource planNuevo 'Microsoft.Web/serverfarms@2023-12-01' = if (empty(planExistente)) {
+  name: planNombre
   location: ubicacion
   tags: etiquetas
   kind: 'linux'
@@ -137,6 +144,10 @@ resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
   properties: {
     reserved: true
   }
+}
+
+resource planActual 'Microsoft.Web/serverfarms@2023-12-01' existing = if (!empty(planExistente)) {
+  name: planExistente
 }
 
 // Referencia a una clave de Key Vault: App Service la resuelve con su identidad administrada.
@@ -151,7 +162,7 @@ resource api 'Microsoft.Web/sites@2023-12-01' = {
     type: 'SystemAssigned'
   }
   properties: {
-    serverFarmId: plan.id
+    serverFarmId: empty(planExistente) ? planNuevo.id : planActual.id
     httpsOnly: true
     clientAffinityEnabled: false
     keyVaultReferenceIdentity: 'SystemAssigned'
@@ -446,6 +457,7 @@ output urlApi string = 'https://${api.properties.defaultHostName}'
 output nombreApi string = api.name
 output nombreBoveda string = boveda.name
 output nombreInsights string = insights.name
+output nombreWorkspace string = registros.name
 output githubClientId string = identidadGithub.properties.clientId
 output githubTenantId string = subscription().tenantId
 output githubSubscriptionId string = subscription().subscriptionId

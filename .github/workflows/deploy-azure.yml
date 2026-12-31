@@ -50,6 +50,7 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       - name: Deploy to App Service
+        id: deploy
         uses: azure/webapps-deploy@v3
         with:
           app-name: ${{ vars.AZURE_WEBAPP_NAME }}
@@ -57,7 +58,10 @@ jobs:
 
       - name: Check /health
         run: |
-          url="https://${{ vars.AZURE_WEBAPP_NAME }}.azurewebsites.net/health"
+          base="${{ steps.deploy.outputs.webapp-url }}"
+          base="${base/#http:\/\//https:\/\/}"
+          url="${base%/}/health"
+          echo "Verificando $url"
           for intento in $(seq 1 20); do
             if curl -fsS --max-time 20 "$url"; then
               echo; echo "La API responde."

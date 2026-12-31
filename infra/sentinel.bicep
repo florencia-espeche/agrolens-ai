@@ -19,13 +19,13 @@ resource registros 'Microsoft.OperationalInsights/workspaces@2023-09-01' existin
 }
 
 resource sentinel 'Microsoft.SecurityInsights/onboardingStates@2024-03-01' = {
-  parent: registros
+  scope: registros
   name: 'default'
   properties: {}
 }
 
 resource reglaSpraying 'Microsoft.SecurityInsights/alertRules@2024-03-01' = {
-  parent: registros
+  scope: registros
   name: guid(registros.id, 'agrolens-sentinel-password-spraying')
   kind: 'Scheduled'
   dependsOn: [
@@ -33,7 +33,7 @@ resource reglaSpraying 'Microsoft.SecurityInsights/alertRules@2024-03-01' = {
   ]
   properties: {
     displayName: 'AgroLens - Password spraying contra la API'
-    description: 'Una misma IP falla el inicio de sesión contra 5 o más cuentas distintas en 15 minutos.'
+    description: 'Password spraying (MITRE T1110.003): una misma IP falla el inicio de sesión contra 5 o más cuentas distintas en 15 minutos.'
     severity: 'Medium'
     enabled: true
     query: '''
@@ -54,11 +54,9 @@ AppTraces
     tactics: [
       'CredentialAccess'
     ]
+    // La versión 2024-03-01 de la API no acepta subtécnicas: T1110.003 queda en la descripción.
     techniques: [
       'T1110'
-    ]
-    subTechniques: [
-      'T1110.003'
     ]
     entityMappings: [
       {
@@ -84,7 +82,7 @@ AppTraces
 }
 
 resource reglaCuentaComprometida 'Microsoft.SecurityInsights/alertRules@2024-03-01' = {
-  parent: registros
+  scope: registros
   name: guid(registros.id, 'agrolens-sentinel-login-tras-fallos')
   kind: 'Scheduled'
   dependsOn: [
@@ -156,7 +154,7 @@ AppTraces
 }
 
 resource reglaIdor 'Microsoft.SecurityInsights/alertRules@2024-03-01' = {
-  parent: registros
+  scope: registros
   name: guid(registros.id, 'agrolens-sentinel-idor-acceso-denegado')
   kind: 'Scheduled'
   dependsOn: [
@@ -164,7 +162,7 @@ resource reglaIdor 'Microsoft.SecurityInsights/alertRules@2024-03-01' = {
   ]
   properties: {
     displayName: 'AgroLens - Intentos repetidos de acceso a recursos ajenos (IDOR)'
-    description: 'Un usuario acumula 3 o más eventos acceso_denegado en 10 minutos sobre lotes, alertas o funciones restringidas.'
+    description: 'Un usuario acumula 3 o más eventos acceso_denegado en 15 minutos sobre lotes, alertas o funciones restringidas.'
     severity: 'Medium'
     enabled: true
     query: '''
