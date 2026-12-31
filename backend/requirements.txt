@@ -5,4 +5,4 @@ python-dotenv>=1.2,<2
 requests>=2.34,<3
 google-genai>=3.12,<4
 azure-monitor-opentelemetry>=1.8,<2
-defusedxml>=0.7,<1
+defusedxml>=0.7.1,<1
