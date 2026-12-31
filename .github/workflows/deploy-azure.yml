@@ -21,6 +21,8 @@ concurrency:
 jobs:
   deploy:
     name: Test and deploy
+    # Si todavía no se cargaron las variables de Azure (o se apagó el laboratorio), se omite sin marcar error.
+    if: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_WEBAPP_NAME != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Sin environment: la credencial de Azure confía en tokens de la rama main (ref:refs/heads/main).

@@ -68,7 +68,7 @@ requests
 | order by errores desc
 ```
 
-📄 [Simulated incident report](docs/INCIDENT_2026-12-16_database.md) · [Infrastructure guide](docs/GUIA_INFRAESTRUCTURA.md) (in Spanish) · [Security detections](docs/SECURITY_DETECTIONS.md)
+📄 [Simulated incident report](docs/INCIDENT_2026-12-16_database.md) · [Infrastructure guide](docs/INFRASTRUCTURE_GUIDE.md) · [Security detections](docs/SECURITY_DETECTIONS.md) · [Security policy & threat model](SECURITY.md)
 
 ---
 
@@ -167,7 +167,8 @@ agrolens-ai/
 │   └── seed_lotes.sql         # Sample fields
 ├── docs/                      # Azure guides, incident report and detections
 ├── infra/
-│   └── main.bicep             # Azure infrastructure as code
+│   ├── main.bicep             # Azure infrastructure as code
+│   └── sentinel.bicep         # Microsoft Sentinel analytics rules as code
 ├── frontend/src/
 │   ├── app/                   # Pages, layout and styles
 │   ├── components/            # Map, charts, alerts and users

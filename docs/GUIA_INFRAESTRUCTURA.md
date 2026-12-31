@@ -1,5 +1,7 @@
 # Guía: infraestructura de AgroLens en Azure con Bicep
 
+[English](INFRASTRUCTURE_GUIDE.md) | **Español**
+
 Esta guía crea una copia de práctica de la API, separada de Render y de la base de datos real, con `infra/main.bicep`. Todo se hace desde **Cloud Shell**, sin instalar nada.
 
 Las claves se cargan siempre en Key Vault desde Cloud Shell. Nunca en GitHub, en el archivo Bicep ni en un chat.

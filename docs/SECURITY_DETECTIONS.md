@@ -101,7 +101,7 @@ python scripts/simular_fuerza_bruta.py --url https://YOUR-API.azurewebsites.net 
 ## 4. Alerting and Microsoft Sentinel
 
 - **Azure Monitor:** a custom log search alert runs the brute force query every 5 minutes and emails the action group when it returns any rows.
-- **Microsoft Sentinel:** the same data lives in the `AppTraces` table of the Log Analytics workspace. A scheduled analytics rule detects password spraying, maps the source IP as an entity and creates an incident:
+- **Microsoft Sentinel:** the same data lives in the `AppTraces` table of the Log Analytics workspace. [`infra/sentinel.bicep`](../infra/sentinel.bicep) deploys three scheduled analytics rules as code (`T1110.003`, `T1078` and `T1213`), mapping source IPs and accounts as entities to open incidents automatically:
 
 ```kusto
 AppTraces

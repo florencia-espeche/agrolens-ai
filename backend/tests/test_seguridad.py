@@ -293,6 +293,19 @@ def test_kml_con_entidades_es_rechazado():
         agro_services._parsear_kml_texto(bomba)
 
 
+def test_alerta_ajena_registra_evento_acceso_denegado(cliente, monkeypatch, caplog):
+    main.app.dependency_overrides[auth.get_current_user] = lambda: usuario(cliente_id=3)
+    alerta_ajena = {"id": 42, "lote_id": 10, "cliente_id": 99}
+    monkeypatch.setattr(main, "get_db_connection", lambda: ConexionFalsa(CursorFalso(fila=alerta_ajena)))
+    with caplog.at_level(logging.WARNING, logger="agrolens.seguridad"):
+        respuesta = cliente.patch("/api/alertas/42", json={"estado": "RESUELTA"})
+    assert respuesta.status_code == 403
+    assert any(
+        getattr(r, "evento", "") == "acceso_denegado" and "alerta 42" in getattr(r, "motivo", "")
+        for r in caplog.records
+    )
+
+
 # ------------------------------------------------------------------ referencias a Key Vault
 
 REFERENCIA = "@Microsoft.KeyVault(VaultName=kv-agrolens-abc123;SecretName=jwt-secret)"

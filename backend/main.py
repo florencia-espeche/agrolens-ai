@@ -1359,6 +1359,7 @@ def actualizar_estado_alerta(
         if not alerta:
             raise HTTPException(status_code=404, detail="Alerta no encontrada")
         if user["rol"] == "CLIENTE" and alerta["cliente_id"] != user.get("cliente_id"):
+            auth.evento_seguridad("acceso_denegado", usuario=user, motivo=f"alerta {alerta_id} de otro cliente")
             raise HTTPException(status_code=403, detail="No tienes permiso sobre esta alerta.")
 
         cur.execute("""

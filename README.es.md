@@ -68,7 +68,7 @@ requests
 | order by errores desc
 ```
 
-📄 [Informe del incidente simulado](docs/INCIDENTE_2026-12-16_base_de_datos.md) · [Guía de infraestructura](docs/GUIA_INFRAESTRUCTURA.md) · [Guía manual anterior](docs/GUIA_AZURE.md) · [Detecciones de seguridad](docs/DETECCIONES_SEGURIDAD.md)
+📄 [Informe del incidente simulado](docs/INCIDENTE_2026-12-16_base_de_datos.md) · [Guía de infraestructura](docs/GUIA_INFRAESTRUCTURA.md) · [Guía manual anterior](docs/GUIA_AZURE.md) · [Detecciones de seguridad](docs/DETECCIONES_SEGURIDAD.md) · [Política y modelo de amenazas](SECURITY.md)
 
 ---
 
@@ -167,7 +167,8 @@ agrolens-ai/
 │   └── seed_lotes.sql         # Lotes de ejemplo
 ├── docs/                      # Guías de Azure, informe del incidente y detecciones
 ├── infra/
-│   └── main.bicep             # Infraestructura de Azure como código
+│   ├── main.bicep             # Infraestructura de Azure como código
+│   └── sentinel.bicep         # Reglas de Microsoft Sentinel como código
 ├── frontend/src/
 │   ├── app/                   # Páginas, layout y estilos
 │   ├── components/            # Mapa, gráficos, alertas y usuarios

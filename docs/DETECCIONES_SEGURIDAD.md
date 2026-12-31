@@ -150,6 +150,8 @@ Podés repetir los pasos con la consulta de **password spraying** (`AgroLens - p
 
 Sentinel trabaja sobre el espacio de Log Analytics que Azure creó junto con Application Insights. Ahí los mismos datos están en la tabla `AppTraces`, con los campos en `Properties`.
 
+Las reglas también están definidas como código en [`infra/sentinel.bicep`](../infra/sentinel.bicep) (`T1110.003`, `T1078` y `T1213`) para desplegarlas con un comando, o se pueden cargar desde el portal:
+
 1. En el portal, buscá **Microsoft Sentinel**, tocá **Crear** y elegí el espacio de Log Analytics de `appi-agrolens`. Antes, revisá en el portal las condiciones de la prueba gratuita y el costo.
 2. En **Analytics > Create > Scheduled query rule**:
    - Nombre: `AgroLens - Password spraying`

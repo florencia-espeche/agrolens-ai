@@ -52,8 +52,8 @@ param presupuestoMensual int = 10
 param inicioPresupuesto string = utcNow('yyyy-MM-01')
 
 var sufijo = take(uniqueString(resourceGroup().id), 6)
-var nombreApi = '${nombre}-api-${sufijo}'
-var nombreBoveda = 'kv-${nombre}-${sufijo}'
+var apiNombre = '${nombre}-api-${sufijo}'
+var bovedaNombre = 'kv-${nombre}-${sufijo}'
 var etiquetas = {
   proyecto: 'agrolens'
   entorno: 'laboratorio'
@@ -96,7 +96,7 @@ resource insights 'Microsoft.Insights/components@2020-02-02' = {
 // ----------------------------------------------------------------- claves
 
 resource boveda 'Microsoft.KeyVault/vaults@2023-07-01' = {
-  name: nombreBoveda
+  name: bovedaNombre
   location: ubicacion
   tags: etiquetas
   properties: {
@@ -105,10 +105,11 @@ resource boveda 'Microsoft.KeyVault/vaults@2023-07-01' = {
       family: 'A'
       name: 'standard'
     }
-    // Permisos con roles de Azure (RBAC), no con políticas de acceso.
+    // Permisos con roles de Azure (RBAC), no con políticas de acceso heredadas.
     enableRbacAuthorization: true
     enableSoftDelete: true
     softDeleteRetentionInDays: 7
+    // En producción real activar enablePurgeProtection: true. En laboratorio se omite para poder purgar y recrear sin costo.
   }
 }
 
@@ -139,10 +140,10 @@ resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
 }
 
 // Referencia a una clave de Key Vault: App Service la resuelve con su identidad administrada.
-func referenciaClave(boveda string, clave string) string => '@Microsoft.KeyVault(VaultName=${boveda};SecretName=${clave})'
+func referenciaClave(vault string, clave string) string => '@Microsoft.KeyVault(VaultName=${vault};SecretName=${clave})'
 
 resource api 'Microsoft.Web/sites@2023-12-01' = {
-  name: nombreApi
+  name: apiNombre
   location: ubicacion
   tags: etiquetas
   kind: 'app,linux'
@@ -152,6 +153,7 @@ resource api 'Microsoft.Web/sites@2023-12-01' = {
   properties: {
     serverFarmId: plan.id
     httpsOnly: true
+    clientAffinityEnabled: false
     keyVaultReferenceIdentity: 'SystemAssigned'
     siteConfig: {
       linuxFxVersion: 'PYTHON|3.13'
@@ -168,10 +170,10 @@ resource api 'Microsoft.Web/sites@2023-12-01' = {
         { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insights.properties.ConnectionString }
         { name: 'ADMIN_DEFAULT_EMAIL', value: emailAdministradorApp }
         { name: 'USUARIOS_SOLO_LECTURA', value: usuariosSoloLectura }
-        { name: 'DATABASE_URL', value: referenciaClave(nombreBoveda, 'database-url') }
-        { name: 'JWT_SECRET', value: referenciaClave(nombreBoveda, 'jwt-secret') }
-        { name: 'ADMIN_DEFAULT_PASSWORD', value: referenciaClave(nombreBoveda, 'admin-default-password') }
-        { name: 'GEMINI_API_KEY', value: referenciaClave(nombreBoveda, 'gemini-api-key') }
+        { name: 'DATABASE_URL', value: referenciaClave(bovedaNombre, 'database-url') }
+        { name: 'JWT_SECRET', value: referenciaClave(bovedaNombre, 'jwt-secret') }
+        { name: 'ADMIN_DEFAULT_PASSWORD', value: referenciaClave(bovedaNombre, 'admin-default-password') }
+        { name: 'GEMINI_API_KEY', value: referenciaClave(bovedaNombre, 'gemini-api-key') }
       ]
     }
   }
