@@ -76,7 +76,7 @@ requests
 
 Sign-in is required. There are two roles: **Asesor** (advisor), with access to the whole portfolio, and **Cliente** (client), limited to their own farm.
 
-- Passwords are hashed with PBKDF2, and sessions use signed tokens that expire after 8 hours.
+- New passwords have 12 characters or more and are hashed with PBKDF2 (600,000 iterations), and sessions use signed tokens that expire after 8 hours.
 - In production, the API refuses to start without its own session signing key (`JWT_SECRET`).
 - Disabled users lose access within one minute.
 - Repeated failed sign-ins are blocked per account and per IP, which stops brute force and password spraying.
@@ -89,7 +89,7 @@ Sign-in is required. There are two roles: **Asesor** (advisor), with access to t
 
 ### Security monitoring
 
-Every security event (failed sign-ins, lockouts, denied access and AI assistant abuse) is logged with fixed fields in Application Insights, without passwords or plain-text emails. KQL queries detect **brute force (T1110.001)**, **password spraying (T1110.003)** and attempts to read other clients' fields. They trigger Azure Monitor alerts and run as **Microsoft Sentinel** analytics rules.
+Every security event (failed sign-ins, lockouts, denied access, user changes and AI assistant abuse) is logged with fixed fields in Application Insights, without passwords or plain-text emails. KQL queries detect **brute force (T1110.001)**, **password spraying (T1110.003)** and attempts to read other clients' fields. They trigger Azure Monitor alerts and run as **Microsoft Sentinel** analytics rules.
 
 ```kusto
 traces
@@ -108,7 +108,7 @@ On December 31, 2026 I simulated a controlled attack against my own API, using n
 
 ![Password spraying incident in Microsoft Sentinel, medium severity, with three grouped alerts](docs/img/sentinel-incidente.png)
 
-More screenshots and the full test in [Test results](docs/SECURITY_DETECTIONS.md#test-results).
+The analysis is in the [incident report](docs/INCIDENT_2026-12-31_password_spraying.md). More screenshots in [Test results](docs/SECURITY_DETECTIONS.md#test-results).
 
 ---
 

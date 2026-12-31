@@ -19,8 +19,13 @@ Los eventos nunca incluyen contraseñas, tokens ni emails en claro: el email se 
 | `acceso_denegado` | Un Cliente pide un lote de otro cliente, o alguien sin rol Asesor usa una función de Asesor | Advertencia |
 | `escritura_bloqueada` | La cuenta de demostración intenta modificar datos | Advertencia |
 | `limite_chat` | Un usuario supera las consultas por hora al asistente de IA | Advertencia |
+| `usuario_creado` | Un Asesor crea un usuario | Advertencia |
+| `usuario_rol_cambiado` | Cambia el rol de un usuario | Advertencia |
+| `usuario_cliente_cambiado` | Un usuario pasa a otro establecimiento | Advertencia |
+| `usuario_password_cambiada` | Un Asesor cambia la contraseña de un usuario | Advertencia |
+| `usuario_habilitado`, `usuario_deshabilitado` | Cambia el estado de un usuario | Advertencia |
 
-Campos de cada evento (en `customDimensions`): `evento`, `ip_origen`, `ruta`, `motivo`, `email_hash`, `usuario_id` y `rol`.
+Campos de cada evento (en `customDimensions`): `evento`, `ip_origen`, `ruta`, `motivo`, `email_hash`, `usuario_id`, `rol` y `objetivo_id`. En los cambios de usuarios, `usuario_id` es quien hizo el cambio y `objetivo_id`, a quién se lo hizo.
 
 ---
 
@@ -100,6 +105,20 @@ traces
 | where intentos >= 3
 ```
 
+### Altas y cambios de permisos
+
+Un atacante que toma una cuenta de Asesor puede crear otra para mantener el acceso. MITRE ATT&CK: **T1136** (Create Account) y **T1098** (Account Manipulation).
+
+```kusto
+traces
+| where timestamp > ago(24h)
+| where message startswith "evento_seguridad usuario_"
+| project timestamp, evento = tostring(customDimensions.evento), quien = tostring(customDimensions.usuario_id),
+          a_quien = tostring(customDimensions.objetivo_id), detalle = tostring(customDimensions.motivo),
+          ip = tostring(customDimensions.ip_origen)
+| order by timestamp desc
+```
+
 ### Bloqueos y abuso del asistente de IA
 
 ```kusto
@@ -172,6 +191,8 @@ Las reglas también están definidas como código en [`infra/sentinel.bicep`](..
 3. Repetí la simulación en modo `spraying` y revisá el incidente en **Incidents**: la IP aparece como entidad y podés investigarla.
 
 ### Resultado de la prueba
+
+El análisis completo está en el [informe del incidente](INCIDENTE_2026-12-31_password_spraying.md).
 
 Prueba del 31 de diciembre de 2026 (hora de Argentina), contra la propia API en Azure y con cuentas inexistentes. La IP de origen está tapada en las capturas.
 

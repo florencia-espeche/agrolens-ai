@@ -19,8 +19,13 @@ Events never include passwords, tokens or plain-text emails. The email is stored
 | `acceso_denegado` (access denied) | A client requests another client's field, or a non-advisor uses an advisor feature | Warning |
 | `escritura_bloqueada` (write blocked) | The demo account tries to change data | Warning |
 | `limite_chat` (chat limit) | A user exceeds the hourly limit of AI assistant queries | Warning |
+| `usuario_creado` (user created) | An advisor creates a user | Warning |
+| `usuario_rol_cambiado` (role changed) | A user's role changes | Warning |
+| `usuario_cliente_cambiado` (client changed) | A user moves to another client | Warning |
+| `usuario_password_cambiada` (password changed) | An advisor changes a user's password | Warning |
+| `usuario_habilitado`, `usuario_deshabilitado` (enabled, disabled) | A user's status changes | Warning |
 
-Fields of each event (in `customDimensions`): `evento`, `ip_origen`, `ruta`, `motivo`, `email_hash`, `usuario_id` and `rol`.
+Fields of each event (in `customDimensions`): `evento`, `ip_origen`, `ruta`, `motivo`, `email_hash`, `usuario_id`, `rol` and `objetivo_id`. For user changes, `usuario_id` is who made the change and `objetivo_id` is the user affected.
 
 ---
 
@@ -82,6 +87,20 @@ traces
 
 More queries, in Spanish, are in [DETECCIONES_SEGURIDAD.md](DETECCIONES_SEGURIDAD.md).
 
+### New users and permission changes (T1136, T1098)
+
+An attacker who takes over an advisor account can create another one to keep access.
+
+```kusto
+traces
+| where timestamp > ago(24h)
+| where message startswith "evento_seguridad usuario_"
+| project timestamp, event = tostring(customDimensions.evento), actor = tostring(customDimensions.usuario_id),
+          target = tostring(customDimensions.objetivo_id), detail = tostring(customDimensions.motivo),
+          ip = tostring(customDimensions.ip_origen)
+| order by timestamp desc
+```
+
 ---
 
 ## 3. Simulate an attack and detect it
@@ -113,6 +132,8 @@ AppTraces
 ```
 
 ### Test results
+
+The full analysis is in the [incident report](INCIDENT_2026-12-31_password_spraying.md).
 
 Test run on December 31, 2026 (Argentina time), against my own API on Azure and using non-existent accounts. The source IP is masked in the screenshots.
 

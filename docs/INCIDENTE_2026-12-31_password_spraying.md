@@ -1,0 +1,93 @@
+# Informe de incidente simulado: password spraying contra la API
+
+[English](INCIDENT_2026-12-31_password_spraying.md) | **Español**
+
+> Simulación controlada contra la propia API, con cuentas inexistentes (`@agrolens.invalid`). La IP de origen no se publica.
+
+| Dato | Detalle |
+|---|---|
+| Fecha | 31 de diciembre de 2026 |
+| Incidente | #1, `AgroLens - Password spraying contra la API` |
+| Detectado por | Regla programada de Microsoft Sentinel |
+| Severidad | Media |
+| Técnicas MITRE ATT&CK | `T1110.003` (Password Spraying) y `T1110.001` (Password Guessing) |
+| Duración del ataque | 43 segundos |
+| Tiempo hasta el incidente | 7 minutos y 39 segundos |
+| Impacto | Ninguno: no hubo ingresos correctos |
+| Clasificación propuesta | Actividad esperada, prueba de seguridad (*Informational, expected activity*) |
+
+Los horarios corresponden a Córdoba, Argentina (UTC-3).
+
+## Resumen
+
+Una misma IP probó una contraseña contra 8 cuentas y, después, 12 contraseñas contra otra cuenta. Todos los intentos fallaron. La API bloqueó la cuenta atacada y Sentinel abrió un incidente. La investigación confirmó que era una prueba propia.
+
+## Cronología
+
+| Hora | Evento | Fuente |
+|---|---|---|
+| 02:42:50 | Primer `login_fallido` | Log Analytics |
+| 02:43:31 | Último `login_fallido`: 18 en total, en 9 cuentas | Log Analytics |
+| 02:43:32 | Primer `login_bloqueado`: la API responde `429` desde el intento 11 contra la misma cuenta | Log Analytics |
+| 02:43:33 | Último evento del ataque | Log Analytics |
+| 02:50:29 | Sentinel crea el incidente #1 | Microsoft Defender |
+
+## Investigación
+
+**1. ¿Qué hizo la IP y tuvo éxito?**
+
+```kusto
+let sospechosa = toscalar(AppTraces
+    | where Message == "evento_seguridad login_fallido"
+    | summarize n = count() by ip = tostring(Properties.ip_origen) | top 1 by n | project ip);
+AppTraces
+| where Message startswith "evento_seguridad"
+| extend ev = tostring(Properties.evento), motivo = tostring(Properties.motivo),
+         misma_ip = tostring(Properties.ip_origen) == sospechosa
+| summarize n = count(), cuentas = dcount(tostring(Properties.email_hash)),
+    primera = min(TimeGenerated), ultima = max(TimeGenerated) by ev, motivo, misma_ip
+| order by primera asc
+```
+
+Resultado de las últimas 24 horas:
+
+| Evento | Motivo | Cantidad | Cuentas |
+|---|---|---|---|
+| `login_fallido` | usuario inexistente | 18 | 9 |
+| `login_bloqueado` | email | 2 | 1 |
+
+**2. Qué muestran los datos**
+
+- No hay ningún `login_exitoso`: ninguna cuenta quedó comprometida.
+- Todos los eventos vienen de la misma IP. No hay otros orígenes.
+- Las 9 cuentas son inexistentes: no se atacó a ningún usuario real.
+- El ritmo, 20 intentos en 43 segundos, es de una herramienta y no de una persona que olvidó su contraseña.
+
+**3. Conclusión**
+
+La detección fue correcta. La actividad coincide con la ejecución de [`simular_fuerza_bruta.py`](../scripts/simular_fuerza_bruta.py), por lo que corresponde clasificarla como prueba de seguridad y no como un ataque real ni como un falso positivo.
+
+![Resumen del incidente en Microsoft Sentinel](img/sentinel-incidente.png)
+
+Más capturas en [Detecciones de seguridad](DETECCIONES_SEGURIDAD.md#resultado-de-la-prueba).
+
+## Qué haría si fuera real
+
+1. Buscar ingresos correctos desde esa IP y, si los hay, deshabilitar la cuenta y cambiar su contraseña.
+2. Bloquear la IP en las restricciones de acceso de App Service.
+3. Buscar el mismo ritmo desde otras IP, porque este ataque suele repartirse.
+4. Avisar a los usuarios afectados y pedirles que cambien la contraseña si la usan en otro servicio.
+
+## Aprendizajes
+
+- **Tres alertas para un solo ataque.** La regla corre cada 5 minutos y revisa los últimos 15, así que ve el mismo ataque varias veces. La agrupación por IP las dejó en un solo incidente.
+- **La fuerza bruta no abrió un incidente propio.** Esa regla está en Azure Monitor y avisa por correo, pero no en Sentinel.
+- **Un ataque lento pasaría inadvertido.** La regla necesita 5 cuentas en 15 minutos. Con un intento cada 10 minutos no se activaría.
+
+## Mejoras
+
+- [x] Contraseñas nuevas de 12 caracteres o más, y hash con 600.000 iteraciones.
+- [x] Registro de altas, cambios de rol y cambios de contraseña de los usuarios.
+- [ ] Regla de fuerza bruta también en Sentinel.
+- [ ] Regla para ataques lentos: cuentas distintas por IP en 24 horas.
+- [ ] Probar las reglas de ingreso correcto tras varios fallos (`T1078`) y de acceso a lotes ajenos (`T1213`).

@@ -1,0 +1,93 @@
+# Simulated incident report: password spraying against the API
+
+**English** | [Español](INCIDENTE_2026-12-31_password_spraying.md)
+
+> Controlled simulation against my own API, using non-existent accounts (`@agrolens.invalid`). The source IP is not published.
+
+| Item | Detail |
+|---|---|
+| Date | December 31, 2026 |
+| Incident | #1, `AgroLens - Password spraying contra la API` |
+| Detected by | Microsoft Sentinel scheduled rule |
+| Severity | Medium |
+| MITRE ATT&CK techniques | `T1110.003` (Password Spraying) and `T1110.001` (Password Guessing) |
+| Attack duration | 43 seconds |
+| Time to incident | 7 minutes 39 seconds |
+| Impact | None: no successful sign-ins |
+| Proposed classification | Informational, expected activity (security test) |
+
+Times are in Córdoba, Argentina (UTC-3).
+
+## Summary
+
+A single IP tried one password against 8 accounts and then 12 passwords against another account. Every attempt failed. The API locked the targeted account and Sentinel opened an incident. The investigation confirmed it was my own test.
+
+## Timeline
+
+| Time | Event | Source |
+|---|---|---|
+| 02:42:50 | First `login_fallido` (failed sign-in) | Log Analytics |
+| 02:43:31 | Last `login_fallido`: 18 in total, across 9 accounts | Log Analytics |
+| 02:43:32 | First `login_bloqueado` (lockout): the API answers `429` from attempt 11 against the same account | Log Analytics |
+| 02:43:33 | Last event of the attack | Log Analytics |
+| 02:50:29 | Sentinel creates incident #1 | Microsoft Defender |
+
+## Investigation
+
+**1. What did the IP do, and did it succeed?**
+
+```kusto
+let suspect = toscalar(AppTraces
+    | where Message == "evento_seguridad login_fallido"
+    | summarize n = count() by ip = tostring(Properties.ip_origen) | top 1 by n | project ip);
+AppTraces
+| where Message startswith "evento_seguridad"
+| extend ev = tostring(Properties.evento), reason = tostring(Properties.motivo),
+         same_ip = tostring(Properties.ip_origen) == suspect
+| summarize n = count(), accounts = dcount(tostring(Properties.email_hash)),
+    first_seen = min(TimeGenerated), last_seen = max(TimeGenerated) by ev, reason, same_ip
+| order by first_seen asc
+```
+
+Results for the last 24 hours:
+
+| Event | Reason | Count | Accounts |
+|---|---|---|---|
+| `login_fallido` | unknown user | 18 | 9 |
+| `login_bloqueado` | email | 2 | 1 |
+
+**2. What the data shows**
+
+- There is no `login_exitoso` (successful sign-in): no account was compromised.
+- Every event comes from the same IP. There are no other sources.
+- The 9 accounts do not exist: no real user was targeted.
+- The pace, 20 attempts in 43 seconds, points to a tool and not to someone who forgot a password.
+
+**3. Conclusion**
+
+The detection was correct. The activity matches a run of [`simular_fuerza_bruta.py`](../scripts/simular_fuerza_bruta.py), so it should be classified as a security test, not as a real attack or a false positive.
+
+![Incident overview in Microsoft Sentinel](img/sentinel-incidente.png)
+
+More screenshots in [Security detections](SECURITY_DETECTIONS.md#test-results).
+
+## What I would do if it were real
+
+1. Look for successful sign-ins from that IP and, if there are any, disable the account and reset its password.
+2. Block the IP in the App Service access restrictions.
+3. Look for the same pace from other IPs, since this attack is often distributed.
+4. Notify affected users and ask them to change the password anywhere else they use it.
+
+## Lessons learned
+
+- **Three alerts for one attack.** The rule runs every 5 minutes over the last 15, so it sees the same attack several times. Grouping by IP kept them in a single incident.
+- **Brute force did not open its own incident.** That rule lives in Azure Monitor and sends an email, but it is not in Sentinel.
+- **A slow attack would go unnoticed.** The rule needs 5 accounts within 15 minutes. One attempt every 10 minutes would not trigger it.
+
+## Improvements
+
+- [x] New passwords of 12 characters or more, hashed with 600,000 iterations.
+- [x] Logging of new users, role changes and password changes.
+- [ ] Brute force rule in Sentinel as well.
+- [ ] Rule for slow attacks: distinct accounts per IP over 24 hours.
+- [ ] Test the rules for successful sign-in after failures (`T1078`) and access to other clients' fields (`T1213`).

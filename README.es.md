@@ -76,7 +76,7 @@ requests
 
 Requiere inicio de sesión. Hay dos perfiles: **Asesor**, con acceso a toda la cartera, y **Cliente**, limitado a su establecimiento.
 
-- Las contraseñas se guardan con hash PBKDF2 y las sesiones usan tokens firmados que vencen a las 8 horas.
+- Las contraseñas nuevas tienen 12 caracteres o más y se guardan con hash PBKDF2 de 600.000 iteraciones, y las sesiones usan tokens firmados que vencen a las 8 horas.
 - En producción, la API no arranca sin una clave propia para firmar las sesiones (`JWT_SECRET`).
 - Un usuario desactivado pierde el acceso en un minuto como máximo.
 - Los intentos fallidos repetidos se bloquean por cuenta y por IP, lo que frena la fuerza bruta y el password spraying.
@@ -89,7 +89,7 @@ Requiere inicio de sesión. Hay dos perfiles: **Asesor**, con acceso a toda la c
 
 ### Monitoreo de seguridad
 
-Cada evento de seguridad (inicios de sesión fallidos, bloqueos, accesos denegados y abuso del asistente) se registra con campos fijos en Application Insights, sin contraseñas ni emails en claro. Con KQL se detectan **fuerza bruta (T1110.001)**, **password spraying (T1110.003)** y accesos a lotes ajenos, se generan alertas en Azure Monitor y se llevan las reglas a **Microsoft Sentinel**.
+Cada evento de seguridad (inicios de sesión fallidos, bloqueos, accesos denegados, cambios de usuarios y abuso del asistente) se registra con campos fijos en Application Insights, sin contraseñas ni emails en claro. Con KQL se detectan **fuerza bruta (T1110.001)**, **password spraying (T1110.003)** y accesos a lotes ajenos, se generan alertas en Azure Monitor y se llevan las reglas a **Microsoft Sentinel**.
 
 ```kusto
 traces
@@ -108,7 +108,7 @@ El 31 de diciembre de 2026 simulé un ataque controlado contra mi propia API, co
 
 ![Incidente de password spraying en Microsoft Sentinel, con severidad media y tres alertas agrupadas](docs/img/sentinel-incidente.png)
 
-Más capturas y el detalle de la prueba en [Resultado de la prueba](docs/DETECCIONES_SEGURIDAD.md#resultado-de-la-prueba).
+El análisis está en el [informe del incidente](docs/INCIDENTE_2026-12-31_password_spraying.md). Más capturas en [Resultado de la prueba](docs/DETECCIONES_SEGURIDAD.md#resultado-de-la-prueba).
 
 ---
 
