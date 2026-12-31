@@ -112,4 +112,29 @@ AppTraces
 | where accounts >= 5
 ```
 
+### Test results
+
+Test run on December 31, 2026 (Argentina time), against my own API on Azure and using non-existent accounts. The source IP is masked in the screenshots.
+
+| Simulated attack | Attempts | API response |
+|---|---|---|
+| Password spraying (`T1110.003`): one password against 8 accounts | 8 | `401` for all |
+| Brute force (`T1110.001`): 12 passwords against one account | 12 | `401` for the first 10, then `429` (locked) from attempt 11 |
+
+**1. The logs.** They held 18 `login_fallido` (failed sign-in) events across 9 accounts and 2 `login_bloqueado` (lockout) events. The password spraying query found them:
+
+![KQL query and its result: 9 accounts and 18 attempts from one IP](img/consulta-kql.png)
+
+**2. The incident.** The attack ran at 02:42 and Sentinel created the incident at 02:50, with medium severity:
+
+![Incident overview in Microsoft Sentinel](img/sentinel-incidente.png)
+
+**3. The alerts.** The three alerts from the rule were grouped into a single incident, under Credential Access:
+
+![Three alerts grouped in the incident](img/sentinel-alertas.png)
+
+**4. The evidence.** The source IP was linked as an entity:
+
+![Incident evidence with the source IP masked](img/sentinel-evidencia-ip.png)
+
 This closes the loop: **AgroLens** generates the events, **Azure** detects them and **[SOC AI](https://github.com/florencia-espeche/soc-ai)** can triage them.

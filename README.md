@@ -102,6 +102,14 @@ traces
 
 A [simulation script](scripts/simular_fuerza_bruta.py) attacks your own API to test the detections. Details in [Security detections](docs/SECURITY_DETECTIONS.md).
 
+#### Detection tested on Azure
+
+On December 31, 2026 I simulated a controlled attack against my own API, using non-existent accounts: password spraying and brute force. The query found **18 failed attempts across 9 accounts** from a single IP, and Microsoft Sentinel opened an incident **about 8 minutes later**. The API locked the targeted account from attempt 11.
+
+![Password spraying incident in Microsoft Sentinel, medium severity, with three grouped alerts](docs/img/sentinel-incidente.png)
+
+More screenshots and the full test in [Test results](docs/SECURITY_DETECTIONS.md#test-results).
+
 ---
 
 ## 🛠️ Tech Stack

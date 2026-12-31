@@ -171,6 +171,31 @@ Las reglas también están definidas como código en [`infra/sentinel.bicep`](..
    - Ejecutar cada 5 minutos, con datos de los últimos 15 minutos. Generar alerta si hay más de 0 resultados.
 3. Repetí la simulación en modo `spraying` y revisá el incidente en **Incidents**: la IP aparece como entidad y podés investigarla.
 
+### Resultado de la prueba
+
+Prueba del 31 de diciembre de 2026 (hora de Argentina), contra la propia API en Azure y con cuentas inexistentes. La IP de origen está tapada en las capturas.
+
+| Ataque simulado | Intentos | Respuesta de la API |
+|---|---|---|
+| Password spraying (`T1110.003`): una contraseña contra 8 cuentas | 8 | `401` en todos |
+| Fuerza bruta (`T1110.001`): 12 contraseñas contra una cuenta | 12 | `401` en los primeros 10 y `429` (bloqueada) desde el 11 |
+
+**1. Los registros.** Quedaron 18 eventos `login_fallido` en 9 cuentas y 2 eventos `login_bloqueado`. La consulta de password spraying los encontró:
+
+![Consulta KQL con el resultado: 9 cuentas y 18 intentos desde una IP](img/consulta-kql.png)
+
+**2. El incidente.** El ataque fue a las 02:42 y Sentinel creó el incidente a las 02:50, con severidad media:
+
+![Resumen del incidente en Microsoft Sentinel](img/sentinel-incidente.png)
+
+**3. Las alertas.** Las tres alertas de la regla quedaron agrupadas en un solo incidente, en la categoría Credential Access:
+
+![Tres alertas agrupadas en el incidente](img/sentinel-alertas.png)
+
+**4. La evidencia.** La IP de origen quedó vinculada como entidad:
+
+![Evidencia del incidente con la IP de origen tapada](img/sentinel-evidencia-ip.png)
+
 Con esto queda el circuito completo: **AgroLens** genera los eventos, **Azure** los detecta y **[SOC AI](https://github.com/florencia-espeche/soc-ai)** puede hacer el triage.
 
 ---

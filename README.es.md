@@ -102,6 +102,14 @@ traces
 
 Incluye un [script para simular ataques](scripts/simular_fuerza_bruta.py) contra la propia API y comprobar las detecciones. Detalles en [Detecciones de seguridad](docs/DETECCIONES_SEGURIDAD.md).
 
+#### Detección probada en Azure
+
+El 31 de diciembre de 2026 simulé un ataque controlado contra mi propia API, con cuentas inexistentes: password spraying y fuerza bruta. La consulta encontró **18 intentos fallidos en 9 cuentas** desde una misma IP, y Microsoft Sentinel abrió un incidente **unos 8 minutos después**. La API bloqueó la cuenta atacada a partir del intento 11.
+
+![Incidente de password spraying en Microsoft Sentinel, con severidad media y tres alertas agrupadas](docs/img/sentinel-incidente.png)
+
+Más capturas y el detalle de la prueba en [Resultado de la prueba](docs/DETECCIONES_SEGURIDAD.md#resultado-de-la-prueba).
+
 ---
 
 ## 🛠️ Stack Tecnológico
