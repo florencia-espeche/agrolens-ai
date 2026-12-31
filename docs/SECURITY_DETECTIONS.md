@@ -113,6 +113,9 @@ python scripts/simular_fuerza_bruta.py --url https://YOUR-API.azurewebsites.net 
 
 # Password spraying: one password against 15 accounts
 python scripts/simular_fuerza_bruta.py --url https://YOUR-API.azurewebsites.net --confirmo es-mi-api --modo spraying
+
+# Slow password spraying: 6 accounts in about 23 minutes
+python scripts/simular_fuerza_bruta.py --url https://YOUR-API.azurewebsites.net --confirmo es-mi-api --modo spraying --intentos 6 --pausa 270
 ```
 
 ---
@@ -120,7 +123,7 @@ python scripts/simular_fuerza_bruta.py --url https://YOUR-API.azurewebsites.net 
 ## 4. Alerting and Microsoft Sentinel
 
 - **Azure Monitor:** a custom log search alert runs the brute force query every 5 minutes and emails the action group when it returns any rows.
-- **Microsoft Sentinel:** the same data lives in the `AppTraces` table of the Log Analytics workspace. [`infra/sentinel.bicep`](../infra/sentinel.bicep) deploys three scheduled analytics rules as code (`T1110.003`, `T1078` and `T1213`), mapping source IPs and accounts as entities to open incidents automatically:
+- **Microsoft Sentinel:** the same data lives in the `AppTraces` table of the Log Analytics workspace. [`infra/sentinel.bicep`](../infra/sentinel.bicep) deploys five scheduled analytics rules as code (`T1110.001`, `T1110.003`, `T1078` and `T1213`), mapping source IPs and accounts as entities to open incidents automatically:
 
 ```kusto
 AppTraces
@@ -130,6 +133,18 @@ AppTraces
 | summarize accounts = dcount(account), attempts = count() by ip
 | where accounts >= 5
 ```
+
+### Rules as code
+
+| Rule | What it looks for | Runs every | Looks back |
+|---|---|---|---|
+| Password spraying | One IP fails on 5 or more accounts | 5 minutes | 15 minutes |
+| Slow password spraying | One IP fails on 5 or more accounts, with 4 or fewer every 15 minutes | 1 hour | 24 hours |
+| Brute force against one account | One IP fails 8 or more times on the same account | 5 minutes | 15 minutes |
+| Successful sign-in after failures | An account signs in after 5 or more failures | 5 minutes | 1 hour |
+| Access to other clients' data (IDOR) | A user gets 3 or more denied requests | 5 minutes | 15 minutes |
+
+**False positives:** people in the same office share an IP. If five of them mistype their password on the same day, the slow spraying rule fires. Before blocking the IP, check whether they signed in correctly afterwards.
 
 ### Test results
 

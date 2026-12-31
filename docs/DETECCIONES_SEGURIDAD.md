@@ -143,6 +143,9 @@ python scripts/simular_fuerza_bruta.py --url https://TU-API.azurewebsites.net --
 
 # Password spraying: una contraseña a 15 cuentas distintas
 python scripts/simular_fuerza_bruta.py --url https://TU-API.azurewebsites.net --confirmo es-mi-api --modo spraying
+
+# Password spraying lento: 6 cuentas en unos 23 minutos
+python scripts/simular_fuerza_bruta.py --url https://TU-API.azurewebsites.net --confirmo es-mi-api --modo spraying --intentos 6 --pausa 270
 ```
 
 Esperá unos minutos y corré las consultas de fuerza bruta y de password spraying. Tienen que aparecer tu IP, los intentos y, en la primera prueba, el evento `login_bloqueado`.
@@ -169,7 +172,7 @@ Podés repetir los pasos con la consulta de **password spraying** (`AgroLens - p
 
 Sentinel trabaja sobre el espacio de Log Analytics que Azure creó junto con Application Insights. Ahí los mismos datos están en la tabla `AppTraces`, con los campos en `Properties`.
 
-Las reglas también están definidas como código en [`infra/sentinel.bicep`](../infra/sentinel.bicep) (`T1110.003`, `T1078` y `T1213`) para desplegarlas con un comando, o se pueden cargar desde el portal:
+Las reglas también están definidas como código en [`infra/sentinel.bicep`](../infra/sentinel.bicep) (`T1110.001`, `T1110.003`, `T1078` y `T1213`) para desplegarlas con un comando, o se pueden cargar desde el portal:
 
 1. En el portal, buscá **Microsoft Sentinel**, tocá **Crear** y elegí el espacio de Log Analytics de `appi-agrolens`. Antes, revisá en el portal las condiciones de la prueba gratuita y el costo.
 2. En **Analytics > Create > Scheduled query rule**:
@@ -189,6 +192,18 @@ Las reglas también están definidas como código en [`infra/sentinel.bicep`](..
    - **Entity mapping:** entidad **IP**, campo `Address` = `ip`.
    - Ejecutar cada 5 minutos, con datos de los últimos 15 minutos. Generar alerta si hay más de 0 resultados.
 3. Repetí la simulación en modo `spraying` y revisá el incidente en **Incidents**: la IP aparece como entidad y podés investigarla.
+
+### Reglas como código
+
+| Regla | Qué busca | Corre cada | Revisa |
+|---|---|---|---|
+| Password spraying | Una IP falla en 5 o más cuentas | 5 minutos | 15 minutos |
+| Password spraying lento | Una IP falla en 5 o más cuentas, con 4 o menos cada 15 minutos | 1 hora | 24 horas |
+| Fuerza bruta contra una cuenta | Una IP falla 8 o más veces contra la misma cuenta | 5 minutos | 15 minutos |
+| Inicio de sesión exitoso tras múltiples fallos | Una cuenta ingresa bien después de 5 o más fallos | 5 minutos | 1 hora |
+| Acceso a recursos ajenos (IDOR) | Un usuario acumula 3 o más accesos denegados | 5 minutos | 15 minutos |
+
+**Falsos positivos:** varias personas de una misma oficina comparten IP. Si cinco de ellas se equivocan de contraseña en el mismo día, la regla de spraying lento se activa. Antes de bloquear la IP, conviene revisar si después ingresaron bien.
 
 ### Resultado de la prueba
 

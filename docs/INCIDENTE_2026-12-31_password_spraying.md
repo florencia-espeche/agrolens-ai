@@ -88,6 +88,6 @@ Más capturas en [Detecciones de seguridad](DETECCIONES_SEGURIDAD.md#resultado-d
 
 - [x] Contraseñas nuevas de 12 caracteres o más, y hash con 600.000 iteraciones.
 - [x] Registro de altas, cambios de rol y cambios de contraseña de los usuarios.
-- [ ] Regla de fuerza bruta también en Sentinel.
-- [ ] Regla para ataques lentos: cuentas distintas por IP en 24 horas.
+- [ ] Regla de fuerza bruta también en Sentinel: escrita en [`sentinel.bicep`](../infra/sentinel.bicep), falta desplegarla y probarla.
+- [ ] Regla para ataques lentos: cuentas distintas por IP en 24 horas. Escrita, falta desplegarla y probarla.
 - [ ] Probar las reglas de ingreso correcto tras varios fallos (`T1078`) y de acceso a lotes ajenos (`T1213`).

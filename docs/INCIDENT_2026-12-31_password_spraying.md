@@ -88,6 +88,6 @@ More screenshots in [Security detections](SECURITY_DETECTIONS.md#test-results).
 
 - [x] New passwords of 12 characters or more, hashed with 600,000 iterations.
 - [x] Logging of new users, role changes and password changes.
-- [ ] Brute force rule in Sentinel as well.
-- [ ] Rule for slow attacks: distinct accounts per IP over 24 hours.
+- [ ] Brute force rule in Sentinel as well: written in [`sentinel.bicep`](../infra/sentinel.bicep), to be deployed and tested.
+- [ ] Rule for slow attacks: distinct accounts per IP over 24 hours. Written, to be deployed and tested.
 - [ ] Test the rules for successful sign-in after failures (`T1078`) and access to other clients' fields (`T1213`).

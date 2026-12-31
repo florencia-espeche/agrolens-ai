@@ -18,7 +18,7 @@ Secrets are always loaded directly into Key Vault from Cloud Shell—never store
 | Availability Test | Queries `/health` from three regions every 5 minutes |
 | Monthly Budget | Email alerts at 80% actual spend and 100% forecasted spend |
 | GitHub OIDC Managed Identity | Passwordless GitHub Actions deployment scoped only to `main` and this Web App |
-| Microsoft Sentinel *(optional)* | [`infra/sentinel.bicep`](../infra/sentinel.bicep) enables Sentinel and deploys scheduled analytics rules (`T1110.003`, `T1078`, `T1213`) |
+| Microsoft Sentinel *(optional)* | [`infra/sentinel.bicep`](../infra/sentinel.bicep) enables Sentinel and deploys scheduled analytics rules (`T1110.001`, `T1110.003`, `T1078`, `T1213`) |
 
 **Least privilege (RBAC):** the API can only read secrets (*Key Vault Secrets User*), your admin account manages secrets (*Key Vault Secrets Officer*), and GitHub Actions can only deploy to this Web App (*Website Contributor*).
 

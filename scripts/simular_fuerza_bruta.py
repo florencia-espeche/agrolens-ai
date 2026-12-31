@@ -9,6 +9,7 @@ así no bloquea ni afecta a ningún usuario real.
 Uso:
     python scripts/simular_fuerza_bruta.py --url https://TU-API.azurewebsites.net --confirmo es-mi-api
     python scripts/simular_fuerza_bruta.py --url ... --confirmo es-mi-api --modo spraying
+    python scripts/simular_fuerza_bruta.py --url ... --confirmo es-mi-api --modo spraying --intentos 6 --pausa 270
 """
 
 import argparse
@@ -28,6 +29,8 @@ def main() -> int:
     parser.add_argument("--intentos", type=int, default=15, help=f"Cantidad de intentos (máximo {MAX_INTENTOS})")
     parser.add_argument("--modo", choices=("fuerza-bruta", "spraying"), default="fuerza-bruta",
                         help="fuerza-bruta: muchas claves a una cuenta. spraying: una clave a muchas cuentas")
+    parser.add_argument("--pausa", type=float, default=0.5,
+                        help="Segundos entre intentos. Con --modo spraying --intentos 6 --pausa 270 simula un ataque lento")
     args = parser.parse_args()
 
     if args.confirmo != "es-mi-api":
@@ -54,7 +57,8 @@ def main() -> int:
             print(f"{i + 1:>2}. {email} -> {r.status_code}")
         except requests.RequestException as exc:
             print(f"{i + 1:>2}. error de conexión: {type(exc).__name__}")
-        time.sleep(0.5)
+        if i < intentos - 1:
+            time.sleep(max(0.5, args.pausa))
 
     print("\nRespuestas:", ", ".join(f"{codigo}: {n}" for codigo, n in sorted(resumen.items())))
     print("Esperá unos minutos y corré las consultas KQL de docs/DETECCIONES_SEGURIDAD.md.")
