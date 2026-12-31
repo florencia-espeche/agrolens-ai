@@ -29,6 +29,9 @@ param idAdministrador string
 @description('Repositorio de GitHub que puede publicar la API, con el formato usuario/repositorio.')
 param repositorioGithub string = 'florencia-espeche/agrolens-ai'
 
+@description('Subject claim OIDC exacto emitido por GitHub Actions (con IDs numéricos inmutables de cuenta y repositorio contra ataques de renombrado). Vacío usa repo:usuario/repositorio:ref:refs/heads/main.')
+param sujetoOidcGithub string = 'repo:florencia-espeche@19168613/agrolens-ai@1465808283:ref:refs/heads/main'
+
 @description('Plan de App Service. F1 es gratuito; B1 permite que la API no se duerma.')
 @allowed([
   'F1'
@@ -226,13 +229,13 @@ resource identidadGithub 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-
   tags: etiquetas
 }
 
-// Solo la rama main de este repositorio puede usar la identidad.
+// Solo la rama main de este repositorio (validada por su ID inmutable) puede usar la identidad.
 resource credencialGithub 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2023-01-31' = {
   parent: identidadGithub
   name: 'github-main'
   properties: {
     issuer: 'https://token.actions.githubusercontent.com'
-    subject: 'repo:${repositorioGithub}:ref:refs/heads/main'
+    subject: empty(sujetoOidcGithub) ? 'repo:${repositorioGithub}:ref:refs/heads/main' : sujetoOidcGithub
     audiences: [
       'api://AzureADTokenExchange'
     ]
