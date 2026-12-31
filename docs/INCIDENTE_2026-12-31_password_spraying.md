@@ -14,7 +14,8 @@
 | Duración del ataque | 43 segundos |
 | Tiempo hasta el incidente | 7 minutos y 39 segundos |
 | Impacto | Ninguno: no hubo ingresos correctos |
-| Clasificación propuesta | Actividad esperada, prueba de seguridad (*Informational, expected activity*) |
+| Clasificación | Positivo benigno, prueba de seguridad (*Benign Positive - Security Testing*) |
+| Estado | Cerrado |
 
 Los horarios corresponden a Córdoba, Argentina (UTC-3).
 
@@ -96,7 +97,7 @@ Después de este incidente agregué a Sentinel una regla que busca 8 o más fall
 | 05:04:13 | Termina el ataque |
 | 05:13:15 | Sentinel crea el incidente #2, `AgroLens - Fuerza bruta contra una cuenta` |
 
-Pasaron 9 minutos y 33 segundos entre el primer intento y el incidente. No hubo ingresos correctos. Esta regla vincula la IP y también la cuenta atacada, que aparece como `email_hash`.
+Pasaron 9 minutos y 33 segundos entre el primer intento y el incidente. No hubo ingresos correctos y el incidente se cerró con la misma clasificación. Esta regla vincula la IP y también la cuenta atacada, que aparece como `email_hash`.
 
 ![Incidente de fuerza bruta en Microsoft Sentinel, con la IP tapada y la cuenta atacada](img/sentinel-fuerza-bruta.png)
 

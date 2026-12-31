@@ -14,7 +14,8 @@
 | Attack duration | 43 seconds |
 | Time to incident | 7 minutes 39 seconds |
 | Impact | None: no successful sign-ins |
-| Proposed classification | Informational, expected activity (security test) |
+| Classification | Benign Positive - Security Testing |
+| Status | Closed |
 
 Times are in Córdoba, Argentina (UTC-3).
 
@@ -96,7 +97,7 @@ After this incident I added a Sentinel rule that looks for 8 or more failures fr
 | 05:04:13 | The attack ends |
 | 05:13:15 | Sentinel creates incident #2, `AgroLens - Fuerza bruta contra una cuenta` |
 
-It took 9 minutes 33 seconds from the first attempt to the incident. There were no successful sign-ins. This rule links the IP and also the targeted account, shown as `email_hash`.
+It took 9 minutes 33 seconds from the first attempt to the incident. There were no successful sign-ins, and the incident was closed with the same classification. This rule links the IP and also the targeted account, shown as `email_hash`.
 
 ![Brute force incident in Microsoft Sentinel, with the IP masked and the targeted account](img/sentinel-fuerza-bruta.png)
 
