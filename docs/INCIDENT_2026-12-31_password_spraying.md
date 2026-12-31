@@ -101,6 +101,22 @@ It took 9 minutes 33 seconds from the first attempt to the incident. There were 
 
 ![Brute force incident in Microsoft Sentinel, with the IP masked and the targeted account](img/sentinel-fuerza-bruta.png)
 
+## Follow-up: the slow attack
+
+The second new rule looks for an attacker who spreads the attempts to avoid notice. I tested it with 6 non-existent accounts and a pause of four and a half minutes between attempts.
+
+| Time | Event |
+|---|---|
+| 08:45:27 | First attempt |
+| 09:08:08 | Last attempt: 6 failures across 6 accounts |
+| 10:03:15 | Sentinel creates incident #6, `AgroLens - Password spraying lento` |
+
+The fast rule did not fire, because there were never 5 accounts within 15 minutes. Without the new rule, this attack would have gone unnoticed.
+
+**The trade-off:** the incident came 55 minutes after the last attempt. The rule runs once an hour because it reviews 24 hours of logs. That delay is reasonable for a slow attack, but worth keeping in mind.
+
+![Slow password spraying incident in Microsoft Sentinel, with the IP masked](img/sentinel-spraying-lento.png)
+
 ## Follow-up: compromised account
 
 I also tested the two remaining rules, using [`simular_cuenta_comprometida.py`](../scripts/simular_cuenta_comprometida.py) and the demo account. The script fails 6 times, signs in with the right password and, with that session, requests other clients' fields and advisor features.
@@ -118,6 +134,8 @@ The API answered `403` to all 6 requests: no data from other clients was shown. 
 
 **What I learned:** both incidents belong to the same attack, but Sentinel shows them separately. The sign-in rule identifies the account by `email_hash` and the access rule uses `usuario_id`, so they look like two different accounts. An analyst would have to link them by IP and time. I changed the access rule to use `email_hash` too, a field the API was already logging.
 
+**Another lesson:** I closed incident #3 ten minutes after it opened, while the rule was still reviewing those events, and Sentinel created a duplicate (#5). Before closing an incident, wait for the rule window to pass.
+
 ![Successful sign-in after multiple failures incident, high severity, with the IP masked](img/sentinel-cuenta-comprometida.png)
 
 ![Access to other clients' resources incident, with the IP masked](img/sentinel-acceso-ajeno.png)
@@ -127,6 +145,6 @@ The API answered `403` to all 6 requests: no data from other clients was shown. 
 - [x] New passwords of 12 characters or more, hashed with 600,000 iterations.
 - [x] Logging of new users, role changes and password changes.
 - [x] Brute force rule in Sentinel as well, deployed with [`sentinel.bicep`](../infra/sentinel.bicep) and tested.
-- [ ] Rule for slow attacks: distinct accounts per IP over 24 hours. Deployed, to be tested.
+- [x] Rule for slow attacks: distinct accounts per IP over 24 hours, deployed and tested.
 - [x] Test the rules for successful sign-in after failures (`T1078`) and access to other clients' fields (`T1213`).
-- [ ] Use the same account identifier in every rule, to link incidents from the same attack. Fixed in [`sentinel.bicep`](../infra/sentinel.bicep), to be deployed and tested.
+- [ ] Use the same account identifier in every rule, to link incidents from the same attack. Fixed in [`sentinel.bicep`](../infra/sentinel.bicep), deployed, to be tested.

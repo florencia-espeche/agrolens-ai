@@ -101,6 +101,22 @@ Pasaron 9 minutos y 33 segundos entre el primer intento y el incidente. No hubo 
 
 ![Incidente de fuerza bruta en Microsoft Sentinel, con la IP tapada y la cuenta atacada](img/sentinel-fuerza-bruta.png)
 
+## Seguimiento: el ataque lento
+
+La segunda regla nueva busca al atacante que reparte los intentos para no llamar la atención. La probé con 6 cuentas inexistentes y una pausa de 4 minutos y medio entre intentos.
+
+| Hora | Evento |
+|---|---|
+| 08:45:27 | Primer intento |
+| 09:08:08 | Último intento: 6 fallos en 6 cuentas |
+| 10:03:15 | Sentinel crea el incidente #6, `AgroLens - Password spraying lento` |
+
+La regla rápida no se activó, porque nunca hubo 5 cuentas en 15 minutos. Sin la regla nueva, este ataque habría pasado inadvertido.
+
+**El costo:** el incidente llegó 55 minutos después del último intento. La regla corre una vez por hora porque revisa 24 horas de registros. Para un ataque lento es una demora razonable, pero conviene tenerla presente.
+
+![Incidente de password spraying lento en Microsoft Sentinel, con la IP tapada](img/sentinel-spraying-lento.png)
+
 ## Seguimiento: cuenta comprometida
 
 También probé las dos reglas que faltaban, con [`simular_cuenta_comprometida.py`](../scripts/simular_cuenta_comprometida.py) y la cuenta de demostración. El script falla 6 veces, ingresa con la contraseña correcta y, con esa sesión, pide lotes de otros clientes y funciones de Asesor.
@@ -118,6 +134,8 @@ La API respondió `403` a los 6 pedidos: no se mostró ningún dato de otro clie
 
 **Qué aprendí:** los dos incidentes son del mismo ataque, pero Sentinel los muestra separados. La regla de ingreso identifica la cuenta con `email_hash` y la de accesos ajenos usa `usuario_id`, así que parecen dos cuentas distintas. Un analista tendría que relacionarlos por la IP y la hora. Corregí la regla de accesos ajenos para que también use `email_hash`, un dato que la API ya registraba.
 
+**Otro aprendizaje:** cerré el incidente #3 diez minutos después de abrirse, cuando la regla todavía revisaba esos eventos, y Sentinel creó un duplicado (#5). Antes de cerrar un incidente conviene esperar a que termine la ventana de la regla.
+
 ![Incidente de ingreso exitoso tras múltiples fallos, con severidad alta y la IP tapada](img/sentinel-cuenta-comprometida.png)
 
 ![Incidente de acceso a recursos ajenos, con la IP tapada](img/sentinel-acceso-ajeno.png)
@@ -127,6 +145,6 @@ La API respondió `403` a los 6 pedidos: no se mostró ningún dato de otro clie
 - [x] Contraseñas nuevas de 12 caracteres o más, y hash con 600.000 iteraciones.
 - [x] Registro de altas, cambios de rol y cambios de contraseña de los usuarios.
 - [x] Regla de fuerza bruta también en Sentinel, desplegada con [`sentinel.bicep`](../infra/sentinel.bicep) y probada.
-- [ ] Regla para ataques lentos: cuentas distintas por IP en 24 horas. Desplegada, falta probarla.
+- [x] Regla para ataques lentos: cuentas distintas por IP en 24 horas, desplegada y probada.
 - [x] Probar las reglas de ingreso correcto tras varios fallos (`T1078`) y de acceso a lotes ajenos (`T1213`).
-- [ ] Usar el mismo identificador de cuenta en todas las reglas, para relacionar los incidentes de un mismo ataque. Corregido en [`sentinel.bicep`](../infra/sentinel.bicep), falta desplegarlo y probarlo.
+- [ ] Usar el mismo identificador de cuenta en todas las reglas, para relacionar los incidentes de un mismo ataque. Corregido en [`sentinel.bicep`](../infra/sentinel.bicep), desplegado, falta probarlo.
