@@ -35,7 +35,8 @@ inicializar_earth_engine()
 
 def get_db_connection():
     # Sin límite, una base pausada deja el proceso esperando indefinidamente.
-    return psycopg2.connect(os.getenv("DATABASE_URL"), connect_timeout=15)
+    dsn = (os.getenv("DATABASE_URL") or "").strip().strip('"').strip("'")
+    return psycopg2.connect(dsn, connect_timeout=15)
 
 def fetch_nasa_power(lat: float, lon: float, start_date: str, end_date: str) -> dict:
     """Consulta la API de Agroclimatología de NASA POWER para un punto (lat, lon)."""
