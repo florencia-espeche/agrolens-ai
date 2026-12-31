@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 30
     # Sin environment: la credencial de Azure confía en tokens de la rama main (ref:refs/heads/main).
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v6
         with:
