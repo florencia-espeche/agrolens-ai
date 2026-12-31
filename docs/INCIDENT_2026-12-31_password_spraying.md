@@ -116,7 +116,7 @@ I also tested the two remaining rules, using [`simular_cuenta_comprometida.py`](
 
 The API answered `403` to all 6 requests: no data from other clients was shown. The incidents appeared about 7 minutes after the activity they detect.
 
-**What I learned:** both incidents belong to the same attack, but Sentinel shows them separately. The sign-in rule identifies the account by `email_hash` and the access rule uses `usuario_id`, so they look like two different accounts. An analyst would have to link them by IP and time.
+**What I learned:** both incidents belong to the same attack, but Sentinel shows them separately. The sign-in rule identifies the account by `email_hash` and the access rule uses `usuario_id`, so they look like two different accounts. An analyst would have to link them by IP and time. I changed the access rule to use `email_hash` too, a field the API was already logging.
 
 ![Successful sign-in after multiple failures incident, high severity, with the IP masked](img/sentinel-cuenta-comprometida.png)
 
@@ -129,4 +129,4 @@ The API answered `403` to all 6 requests: no data from other clients was shown. 
 - [x] Brute force rule in Sentinel as well, deployed with [`sentinel.bicep`](../infra/sentinel.bicep) and tested.
 - [ ] Rule for slow attacks: distinct accounts per IP over 24 hours. Deployed, to be tested.
 - [x] Test the rules for successful sign-in after failures (`T1078`) and access to other clients' fields (`T1213`).
-- [ ] Use the same account identifier in every rule, to link incidents from the same attack.
+- [ ] Use the same account identifier in every rule, to link incidents from the same attack. Fixed in [`sentinel.bicep`](../infra/sentinel.bicep), to be deployed and tested.

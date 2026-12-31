@@ -116,7 +116,7 @@ También probé las dos reglas que faltaban, con [`simular_cuenta_comprometida.p
 
 La API respondió `403` a los 6 pedidos: no se mostró ningún dato de otro cliente. Los incidentes aparecieron unos 7 minutos después de la actividad que detectan.
 
-**Qué aprendí:** los dos incidentes son del mismo ataque, pero Sentinel los muestra separados. La regla de ingreso identifica la cuenta con `email_hash` y la de accesos ajenos usa `usuario_id`, así que parecen dos cuentas distintas. Un analista tendría que relacionarlos por la IP y la hora.
+**Qué aprendí:** los dos incidentes son del mismo ataque, pero Sentinel los muestra separados. La regla de ingreso identifica la cuenta con `email_hash` y la de accesos ajenos usa `usuario_id`, así que parecen dos cuentas distintas. Un analista tendría que relacionarlos por la IP y la hora. Corregí la regla de accesos ajenos para que también use `email_hash`, un dato que la API ya registraba.
 
 ![Incidente de ingreso exitoso tras múltiples fallos, con severidad alta y la IP tapada](img/sentinel-cuenta-comprometida.png)
 
@@ -129,4 +129,4 @@ La API respondió `403` a los 6 pedidos: no se mostró ningún dato de otro clie
 - [x] Regla de fuerza bruta también en Sentinel, desplegada con [`sentinel.bicep`](../infra/sentinel.bicep) y probada.
 - [ ] Regla para ataques lentos: cuentas distintas por IP en 24 horas. Desplegada, falta probarla.
 - [x] Probar las reglas de ingreso correcto tras varios fallos (`T1078`) y de acceso a lotes ajenos (`T1213`).
-- [ ] Usar el mismo identificador de cuenta en todas las reglas, para relacionar los incidentes de un mismo ataque.
+- [ ] Usar el mismo identificador de cuenta en todas las reglas, para relacionar los incidentes de un mismo ataque. Corregido en [`sentinel.bicep`](../infra/sentinel.bicep), falta desplegarlo y probarlo.

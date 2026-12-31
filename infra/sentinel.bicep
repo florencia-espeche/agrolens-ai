@@ -171,8 +171,10 @@ resource reglaIdor 'Microsoft.SecurityInsights/alertRules@2024-03-01' = {
 AppTraces
 | where TimeGenerated > ago(15m)
 | where Message == "evento_seguridad acceso_denegado"
-| extend usuario = tostring(Properties.usuario_id), ip = tostring(Properties.ip_origen), motivo = tostring(Properties.motivo)
-| summarize intentos = count(), motivos = make_set(motivo, 10) by usuario, ip
+| extend cuenta = tostring(Properties.email_hash), usuario = tostring(Properties.usuario_id),
+    ip = tostring(Properties.ip_origen), motivo = tostring(Properties.motivo)
+| where isnotempty(cuenta)
+| summarize intentos = count(), motivos = make_set(motivo, 10), usuario = take_any(usuario) by cuenta, ip
 | where intentos >= 3
 '''
     queryFrequency: 'PT5M'
@@ -187,6 +189,8 @@ AppTraces
     techniques: [
       'T1213'
     ]
+    // La cuenta se identifica con email_hash, igual que en las otras reglas, para que Sentinel
+    // reconozca que los incidentes de un mismo ataque son de la misma cuenta.
     entityMappings: [
       {
         entityType: 'IP'
@@ -202,7 +206,7 @@ AppTraces
         fieldMappings: [
           {
             identifier: 'Name'
-            columnName: 'usuario'
+            columnName: 'cuenta'
           }
         ]
       }
