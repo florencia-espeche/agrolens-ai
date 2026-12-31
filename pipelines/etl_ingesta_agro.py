@@ -9,10 +9,33 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-ee.Initialize(project=os.getenv("GEE_PROJECT_ID"))
+
+def inicializar_earth_engine() -> None:
+    """Conecta con Google Earth Engine.
+
+    En GitHub Actions usa la cuenta de servicio del secreto GEE_SERVICE_ACCOUNT_JSON.
+    En una computadora sin ese dato, usa las credenciales de `earthengine authenticate`.
+    """
+    proyecto = os.getenv("GEE_PROJECT_ID")
+    clave = os.getenv("GEE_SERVICE_ACCOUNT_JSON", "").strip()
+    if not clave:
+        ee.Initialize(project=proyecto)
+        return
+    try:
+        email = json.loads(clave)["client_email"]
+    except (ValueError, KeyError, TypeError):
+        # No se muestra el contenido: es una clave privada.
+        raise SystemExit("GEE_SERVICE_ACCOUNT_JSON no es el JSON de una cuenta de servicio de Google.") from None
+    credenciales = ee.ServiceAccountCredentials(email, key_data=clave)
+    ee.Initialize(credenciales, project=proyecto)
+
+
+inicializar_earth_engine()
+
 
 def get_db_connection():
-    return psycopg2.connect(os.getenv("DATABASE_URL"))
+    # Sin límite, una base pausada deja el proceso esperando indefinidamente.
+    return psycopg2.connect(os.getenv("DATABASE_URL"), connect_timeout=15)
 
 def fetch_nasa_power(lat: float, lon: float, start_date: str, end_date: str) -> dict:
     """Consulta la API de Agroclimatología de NASA POWER para un punto (lat, lon)."""

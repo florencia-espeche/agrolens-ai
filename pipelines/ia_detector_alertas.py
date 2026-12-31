@@ -16,7 +16,8 @@ load_dotenv()
 client = genai.Client(http_options=types.HttpOptions(timeout=15000))
 
 def get_db_connection():
-    return psycopg2.connect(os.getenv("DATABASE_URL"))
+    # Sin límite, una base pausada deja el proceso esperando indefinidamente.
+    return psycopg2.connect(os.getenv("DATABASE_URL"), connect_timeout=15)
 
 def obtener_datos_lote(conn, lote_id: int) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Extrae los últimos 20 registros satelitales y los últimos 14 días de clima."""
