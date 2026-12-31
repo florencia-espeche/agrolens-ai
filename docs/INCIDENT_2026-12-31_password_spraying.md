@@ -134,6 +134,10 @@ The API answered `403` to all 6 requests: no data from other clients was shown. 
 
 **What I learned:** both incidents belong to the same attack, but Sentinel shows them separately. The sign-in rule identifies the account by `email_hash` and the access rule uses `usuario_id`, so they look like two different accounts. An analyst would have to link them by IP and time. I changed the access rule to use `email_hash` too, a field the API was already logging.
 
+I deployed the change and repeated the test. I signed in at 10:12:07 and Sentinel created incidents #7 (10:18:54) and #8 (10:18:59). There are still two, one per rule, but both now show the same account and the same IP, so it is clear at a glance that they belong to the same attack:
+
+![Incidents 7 and 8 side by side, showing the same account](img/sentinel-misma-cuenta.png)
+
 **Another lesson:** I closed incident #3 ten minutes after it opened, while the rule was still reviewing those events, and Sentinel created a duplicate (#5). Before closing an incident, wait for the rule window to pass.
 
 ![Successful sign-in after multiple failures incident, high severity, with the IP masked](img/sentinel-cuenta-comprometida.png)
@@ -147,4 +151,4 @@ The API answered `403` to all 6 requests: no data from other clients was shown. 
 - [x] Brute force rule in Sentinel as well, deployed with [`sentinel.bicep`](../infra/sentinel.bicep) and tested.
 - [x] Rule for slow attacks: distinct accounts per IP over 24 hours, deployed and tested.
 - [x] Test the rules for successful sign-in after failures (`T1078`) and access to other clients' fields (`T1213`).
-- [ ] Use the same account identifier in every rule, to link incidents from the same attack. Fixed in [`sentinel.bicep`](../infra/sentinel.bicep), deployed, to be tested.
+- [x] Use the same account identifier across the rules, to link incidents from the same attack.

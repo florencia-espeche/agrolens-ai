@@ -134,6 +134,10 @@ La API respondió `403` a los 6 pedidos: no se mostró ningún dato de otro clie
 
 **Qué aprendí:** los dos incidentes son del mismo ataque, pero Sentinel los muestra separados. La regla de ingreso identifica la cuenta con `email_hash` y la de accesos ajenos usa `usuario_id`, así que parecen dos cuentas distintas. Un analista tendría que relacionarlos por la IP y la hora. Corregí la regla de accesos ajenos para que también use `email_hash`, un dato que la API ya registraba.
 
+Desplegué el cambio y repetí la prueba. Ingresé a las 10:12:07 y Sentinel creó los incidentes #7 (10:18:54) y #8 (10:18:59). Siguen siendo dos, uno por regla, pero ahora los dos muestran la misma cuenta y la misma IP, así que se ve enseguida que son parte del mismo ataque:
+
+![Los incidentes 7 y 8 lado a lado, con la misma cuenta](img/sentinel-misma-cuenta.png)
+
 **Otro aprendizaje:** cerré el incidente #3 diez minutos después de abrirse, cuando la regla todavía revisaba esos eventos, y Sentinel creó un duplicado (#5). Antes de cerrar un incidente conviene esperar a que termine la ventana de la regla.
 
 ![Incidente de ingreso exitoso tras múltiples fallos, con severidad alta y la IP tapada](img/sentinel-cuenta-comprometida.png)
@@ -147,4 +151,4 @@ La API respondió `403` a los 6 pedidos: no se mostró ningún dato de otro clie
 - [x] Regla de fuerza bruta también en Sentinel, desplegada con [`sentinel.bicep`](../infra/sentinel.bicep) y probada.
 - [x] Regla para ataques lentos: cuentas distintas por IP en 24 horas, desplegada y probada.
 - [x] Probar las reglas de ingreso correcto tras varios fallos (`T1078`) y de acceso a lotes ajenos (`T1213`).
-- [ ] Usar el mismo identificador de cuenta en todas las reglas, para relacionar los incidentes de un mismo ataque. Corregido en [`sentinel.bicep`](../infra/sentinel.bicep), desplegado, falta probarlo.
+- [x] Usar el mismo identificador de cuenta en las reglas, para relacionar los incidentes de un mismo ataque.
