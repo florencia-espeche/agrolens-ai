@@ -101,10 +101,32 @@ Pasaron 9 minutos y 33 segundos entre el primer intento y el incidente. No hubo 
 
 ![Incidente de fuerza bruta en Microsoft Sentinel, con la IP tapada y la cuenta atacada](img/sentinel-fuerza-bruta.png)
 
+## Seguimiento: cuenta comprometida
+
+También probé las dos reglas que faltaban, con [`simular_cuenta_comprometida.py`](../scripts/simular_cuenta_comprometida.py) y la cuenta de demostración. El script falla 6 veces, ingresa con la contraseña correcta y, con esa sesión, pide lotes de otros clientes y funciones de Asesor.
+
+| Hora | Evento |
+|---|---|
+| 09:15:42 | Primer ingreso fallido, de 6 en total |
+| 09:16:01 | Ingreso correcto con la misma cuenta |
+| 09:16:05 | Primer acceso denegado: un lote de otro cliente |
+| 09:16:52 | Último acceso denegado: 6 en total, 3 a lotes ajenos y 3 a funciones de Asesor |
+| 09:23:18 | Sentinel crea el incidente #3, `AgroLens - Intentos repetidos de acceso a recursos ajenos (IDOR)`, con severidad media |
+| 09:23:24 | Sentinel crea el incidente #4, `AgroLens - Inicio de sesión exitoso tras múltiples fallos`, con severidad alta |
+
+La API respondió `403` a los 6 pedidos: no se mostró ningún dato de otro cliente. Los incidentes aparecieron unos 7 minutos después de la actividad que detectan.
+
+**Qué aprendí:** los dos incidentes son del mismo ataque, pero Sentinel los muestra separados. La regla de ingreso identifica la cuenta con `email_hash` y la de accesos ajenos usa `usuario_id`, así que parecen dos cuentas distintas. Un analista tendría que relacionarlos por la IP y la hora.
+
+![Incidente de ingreso exitoso tras múltiples fallos, con severidad alta y la IP tapada](img/sentinel-cuenta-comprometida.png)
+
+![Incidente de acceso a recursos ajenos, con la IP tapada](img/sentinel-acceso-ajeno.png)
+
 ## Mejoras
 
 - [x] Contraseñas nuevas de 12 caracteres o más, y hash con 600.000 iteraciones.
 - [x] Registro de altas, cambios de rol y cambios de contraseña de los usuarios.
 - [x] Regla de fuerza bruta también en Sentinel, desplegada con [`sentinel.bicep`](../infra/sentinel.bicep) y probada.
 - [ ] Regla para ataques lentos: cuentas distintas por IP en 24 horas. Desplegada, falta probarla.
-- [ ] Probar las reglas de ingreso correcto tras varios fallos (`T1078`) y de acceso a lotes ajenos (`T1213`).
+- [x] Probar las reglas de ingreso correcto tras varios fallos (`T1078`) y de acceso a lotes ajenos (`T1213`).
+- [ ] Usar el mismo identificador de cuenta en todas las reglas, para relacionar los incidentes de un mismo ataque.

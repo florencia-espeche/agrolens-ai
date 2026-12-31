@@ -101,10 +101,32 @@ It took 9 minutes 33 seconds from the first attempt to the incident. There were 
 
 ![Brute force incident in Microsoft Sentinel, with the IP masked and the targeted account](img/sentinel-fuerza-bruta.png)
 
+## Follow-up: compromised account
+
+I also tested the two remaining rules, using [`simular_cuenta_comprometida.py`](../scripts/simular_cuenta_comprometida.py) and the demo account. The script fails 6 times, signs in with the right password and, with that session, requests other clients' fields and advisor features.
+
+| Time | Event |
+|---|---|
+| 09:15:42 | First failed sign-in, 6 in total |
+| 09:16:01 | Successful sign-in with the same account |
+| 09:16:05 | First denied request: another client's field |
+| 09:16:52 | Last denied request: 6 in total, 3 to other clients' fields and 3 to advisor features |
+| 09:23:18 | Sentinel creates incident #3, `AgroLens - Intentos repetidos de acceso a recursos ajenos (IDOR)`, medium severity |
+| 09:23:24 | Sentinel creates incident #4, `AgroLens - Inicio de sesión exitoso tras múltiples fallos`, high severity |
+
+The API answered `403` to all 6 requests: no data from other clients was shown. The incidents appeared about 7 minutes after the activity they detect.
+
+**What I learned:** both incidents belong to the same attack, but Sentinel shows them separately. The sign-in rule identifies the account by `email_hash` and the access rule uses `usuario_id`, so they look like two different accounts. An analyst would have to link them by IP and time.
+
+![Successful sign-in after multiple failures incident, high severity, with the IP masked](img/sentinel-cuenta-comprometida.png)
+
+![Access to other clients' resources incident, with the IP masked](img/sentinel-acceso-ajeno.png)
+
 ## Improvements
 
 - [x] New passwords of 12 characters or more, hashed with 600,000 iterations.
 - [x] Logging of new users, role changes and password changes.
 - [x] Brute force rule in Sentinel as well, deployed with [`sentinel.bicep`](../infra/sentinel.bicep) and tested.
 - [ ] Rule for slow attacks: distinct accounts per IP over 24 hours. Deployed, to be tested.
-- [ ] Test the rules for successful sign-in after failures (`T1078`) and access to other clients' fields (`T1213`).
+- [x] Test the rules for successful sign-in after failures (`T1078`) and access to other clients' fields (`T1213`).
+- [ ] Use the same account identifier in every rule, to link incidents from the same attack.
