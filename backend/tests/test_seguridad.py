@@ -291,3 +291,23 @@ def test_kml_con_entidades_es_rechazado():
              '<kml>&b;</kml>')
     with pytest.raises(ValueError):
         agro_services._parsear_kml_texto(bomba)
+
+
+# ------------------------------------------------------------------ referencias a Key Vault
+
+REFERENCIA = "@Microsoft.KeyVault(VaultName=kv-agrolens-abc123;SecretName=jwt-secret)"
+
+
+def test_no_arranca_si_jwt_secret_es_una_referencia_sin_resolver(monkeypatch):
+    # Si Key Vault falla, App Service deja la referencia como texto: tiene más de 32
+    # caracteres, pero es pública y no puede usarse para firmar sesiones.
+    monkeypatch.setenv("JWT_SECRET", REFERENCIA)
+    with pytest.raises(RuntimeError):
+        auth.validar_configuracion()
+
+
+def test_no_crea_admin_con_una_referencia_sin_resolver(monkeypatch):
+    monkeypatch.setenv("ADMIN_DEFAULT_PASSWORD", REFERENCIA.replace("jwt-secret", "admin-default-password"))
+    cursor = CursorFalso(fila={"total": 0})
+    auth.seed_default_admin_if_empty(cursor)
+    assert not any("INSERT INTO usuarios" in consulta for consulta, _ in cursor.consultas)

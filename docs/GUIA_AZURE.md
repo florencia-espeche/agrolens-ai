@@ -205,6 +205,4 @@ Publicá la API y la web juntas: la versión anterior de la web no tiene login y
 
 ## Siguientes pasos
 
-1. Despliegue automático desde GitHub Actions.
-2. Guardar las claves en Azure Key Vault.
-3. Practicar permisos por roles (RBAC) en el grupo de recursos.
+Los tres pasos que estaban pendientes (despliegue automático desde GitHub Actions, claves en Key Vault y permisos por roles) ya están en la [guía de infraestructura con Bicep](GUIA_INFRAESTRUCTURA.md), que reemplaza esta configuración manual.

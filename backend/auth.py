@@ -63,9 +63,22 @@ def es_produccion() -> bool:
     return bool(os.getenv("RENDER") or os.getenv("WEBSITE_SITE_NAME") or entorno in ("produccion", "production"))
 
 
+def referencia_sin_resolver(valor: Optional[str]) -> bool:
+    """True si App Service no pudo leer la clave de Key Vault y dejó la referencia como texto.
+
+    Ese texto es público (está en infra/main.bicep), así que nunca puede usarse como clave.
+    """
+    return bool(valor) and valor.strip().startswith("@Microsoft.KeyVault(")
+
+
 def validar_configuracion() -> None:
     """Impide arrancar en producción sin una clave propia para firmar las sesiones."""
     secreto = os.getenv("JWT_SECRET") or os.getenv("SECRET_KEY") or ""
+    if referencia_sin_resolver(secreto):
+        raise RuntimeError(
+            "JWT_SECRET apunta a Key Vault pero la clave no se pudo leer. "
+            "Revisá que exista el secreto y que la API tenga permiso para leerlo."
+        )
     if es_produccion() and len(secreto) < 32:
         raise RuntimeError(
             "Falta JWT_SECRET (mínimo 32 caracteres). Generala con: openssl rand -hex 32"
@@ -359,6 +372,9 @@ def seed_default_admin_if_empty(cur: Any) -> None:
     email = (os.getenv("ADMIN_DEFAULT_EMAIL") or EMAIL_ADMIN_POR_DEFECTO).strip().lower()
     nombre = os.getenv("ADMIN_DEFAULT_NAME") or "Asesor Principal"
     password = os.getenv("ADMIN_DEFAULT_PASSWORD") or ""
+    if referencia_sin_resolver(password):
+        logger.error("ADMIN_DEFAULT_PASSWORD apunta a Key Vault pero no se pudo leer. No se usa.")
+        password = ""  # nosec B105: se descarta una referencia sin resolver
     if password == PASSWORD_PUBLICA_ANTERIOR:
         logger.error("ADMIN_DEFAULT_PASSWORD usa una contraseña pública. Configura otra.")
         password = ""  # nosec B105: se descarta la contraseña pública

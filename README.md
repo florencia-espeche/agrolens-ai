@@ -54,6 +54,11 @@ A practice copy of the API runs on **Azure App Service**, instrumented with **Ap
 - **Alerting:** an Azure Monitor rule sends an email after more than 3 failed requests in 5 minutes.
 - **Health check:** `GET /health` verifies both the API and the database, and returns `503` when the database is unavailable.
 - **Incident practice:** a database outage was simulated, diagnosed with KQL, resolved and documented.
+- **Infrastructure as code:** the whole environment is defined in [Bicep](infra/main.bicep) and deployed with one command, in its own resource group and with its own database.
+- **Secrets in Key Vault:** the API reads them with a managed identity, so no secret is stored in the app configuration.
+- **Passwordless deployment:** GitHub Actions deploys with OIDC and an identity that can only publish to this API.
+- **Hardening:** HTTPS only, TLS 1.2, FTP and basic publishing credentials disabled, and a health check.
+- **Availability and cost:** a `/health` test from three regions, an alert when the API is down, and a monthly budget with email warnings.
 
 ```kusto
 requests
@@ -63,7 +68,7 @@ requests
 | order by errores desc
 ```
 
-📄 [Simulated incident report](docs/INCIDENT_2026-12-16_database.md) · [Azure deployment guide](docs/GUIA_AZURE.md) (in Spanish) · [Security detections](docs/SECURITY_DETECTIONS.md)
+📄 [Simulated incident report](docs/INCIDENT_2026-12-16_database.md) · [Infrastructure guide](docs/GUIA_INFRAESTRUCTURA.md) (in Spanish) · [Security detections](docs/SECURITY_DETECTIONS.md)
 
 ---
 
@@ -79,6 +84,7 @@ Sign-in is required. There are two roles: **Asesor** (advisor), with access to t
 - The AI assistant reads the field data from the database, after checking that the user has access, and has an hourly query limit.
 - KML files are parsed with `defusedxml`, which blocks XML entity attacks.
 - The API only accepts requests from its own web app (CORS) and adds security headers. The interactive docs are hidden in production.
+- The web app sends a Content Security Policy: it can only connect to its own API, so a malicious script could not send the session anywhere else.
 - Secrets are read from environment variables and excluded from telemetry.
 
 ### Security monitoring
@@ -159,7 +165,9 @@ agrolens-ai/
 ├── database/
 │   ├── schema.sql             # Tables, PostGIS and indexes
 │   └── seed_lotes.sql         # Sample fields
-├── docs/                      # Azure guide, incident report and detections
+├── docs/                      # Azure guides, incident report and detections
+├── infra/
+│   └── main.bicep             # Azure infrastructure as code
 ├── frontend/src/
 │   ├── app/                   # Pages, layout and styles
 │   ├── components/            # Map, charts, alerts and users

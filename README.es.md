@@ -54,6 +54,11 @@ Una copia de práctica de la API funciona en **Azure App Service**, conectada a 
 - **Alertas:** una regla de Azure Monitor envía un correo cuando hay más de 3 solicitudes fallidas en 5 minutos.
 - **Control de estado:** `GET /health` comprueba la API y la base de datos, y responde `503` si la base no está disponible.
 - **Práctica de incidentes:** se simuló una caída de la base de datos, se diagnosticó con KQL, se resolvió y se documentó.
+- **Infraestructura como código:** todo el entorno está definido en [Bicep](infra/main.bicep) y se despliega con un comando, en un grupo de recursos propio y con su propia base de datos.
+- **Claves en Key Vault:** la API las lee con una identidad administrada, sin guardarlas en su configuración.
+- **Publicación sin contraseñas:** GitHub Actions publica con OIDC y con una identidad que solo puede tocar esta API.
+- **Endurecimiento:** solo HTTPS, TLS 1.2, FTP y credenciales de publicación desactivados, y chequeo de salud.
+- **Disponibilidad y costos:** prueba de `/health` desde tres regiones, alerta si la API se cae y presupuesto mensual con avisos por correo.
 
 ```kusto
 requests
@@ -63,7 +68,7 @@ requests
 | order by errores desc
 ```
 
-📄 [Informe del incidente simulado](docs/INCIDENTE_2026-12-16_base_de_datos.md) · [Guía de despliegue en Azure](docs/GUIA_AZURE.md) · [Detecciones de seguridad](docs/DETECCIONES_SEGURIDAD.md)
+📄 [Informe del incidente simulado](docs/INCIDENTE_2026-12-16_base_de_datos.md) · [Guía de infraestructura](docs/GUIA_INFRAESTRUCTURA.md) · [Guía manual anterior](docs/GUIA_AZURE.md) · [Detecciones de seguridad](docs/DETECCIONES_SEGURIDAD.md)
 
 ---
 
@@ -79,6 +84,7 @@ Requiere inicio de sesión. Hay dos perfiles: **Asesor**, con acceso a toda la c
 - El asistente de IA lee los datos del lote desde la base, después de verificar que el usuario tenga acceso, y tiene un límite de consultas por hora.
 - Los archivos KML se leen con `defusedxml`, que bloquea ataques con entidades XML.
 - La API solo acepta solicitudes de la web propia (CORS) y agrega cabeceras de seguridad. La documentación interactiva queda oculta en producción.
+- La web envía una política de seguridad de contenido (CSP): solo puede conectarse con su propia API, así que un script malicioso no podría enviar la sesión a otro servidor.
 - Las claves se leen de variables de entorno y se excluyen del monitoreo.
 
 ### Monitoreo de seguridad
@@ -159,7 +165,9 @@ agrolens-ai/
 ├── database/
 │   ├── schema.sql             # Tablas, PostGIS e índices
 │   └── seed_lotes.sql         # Lotes de ejemplo
-├── docs/                      # Guía de Azure, informe del incidente y detecciones
+├── docs/                      # Guías de Azure, informe del incidente y detecciones
+├── infra/
+│   └── main.bicep             # Infraestructura de Azure como código
 ├── frontend/src/
 │   ├── app/                   # Páginas, layout y estilos
 │   ├── components/            # Mapa, gráficos, alertas y usuarios
