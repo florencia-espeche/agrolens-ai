@@ -116,6 +116,9 @@ python scripts/simular_fuerza_bruta.py --url https://YOUR-API.azurewebsites.net 
 
 # Slow password spraying: 6 accounts in about 23 minutes
 python scripts/simular_fuerza_bruta.py --url https://YOUR-API.azurewebsites.net --confirmo es-mi-api --modo spraying --intentos 6 --pausa 270
+
+# Compromised account: successful sign-in after failures and access to other clients' fields. Asks for your own CLIENTE account
+python scripts/simular_cuenta_comprometida.py --url https://YOUR-API.azurewebsites.net --confirmo es-mi-api
 ```
 
 ---

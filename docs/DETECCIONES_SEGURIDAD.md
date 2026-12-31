@@ -146,6 +146,9 @@ python scripts/simular_fuerza_bruta.py --url https://TU-API.azurewebsites.net --
 
 # Password spraying lento: 6 cuentas en unos 23 minutos
 python scripts/simular_fuerza_bruta.py --url https://TU-API.azurewebsites.net --confirmo es-mi-api --modo spraying --intentos 6 --pausa 270
+
+# Cuenta comprometida: ingreso correcto tras varios fallos y acceso a lotes ajenos. Pide una cuenta CLIENTE propia
+python scripts/simular_cuenta_comprometida.py --url https://TU-API.azurewebsites.net --confirmo es-mi-api
 ```
 
 Esperá unos minutos y corré las consultas de fuerza bruta y de password spraying. Tienen que aparecer tu IP, los intentos y, en la primera prueba, el evento `login_bloqueado`.
